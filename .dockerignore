@@ -1,0 +1,19 @@
+# Lo que no entra al contexto de build de Docker.
+node_modules
+dist
+coverage
+.git
+.github
+docs
+.env*
+*.log
+logs
+# Reportes de pruebas
+test-results
+playwright-report
+junit*.xml
+# Fotos subidas en local (UPLOADS_DIR de desarrollo y de pruebas)
+uploads
+uploads-test
+.codegraph
+.DS_Store

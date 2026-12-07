@@ -1,0 +1,28 @@
+# Entorno local: PostgreSQL 16 con dos bases (desarrollo y pruebas).
+# Se publica en el puerto 5433 del host para no chocar con otro PostgreSQL en 5432.
+name: album-backend
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: album-backend-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: album
+      POSTGRES_PASSWORD: album
+      POSTGRES_DB: album_dev
+      # Base extra que crea docker/postgres/init/01-create-test-db.sh
+      POSTGRES_TEST_DB: album_test
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U album -d album_dev']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:

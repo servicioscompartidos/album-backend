@@ -1,0 +1,110 @@
+# Stack del backend en Portainer: el mismo archivo para pruebas (rama dev) y producción (rama main).
+# Lo que cambia entre ambientes son las variables del stack (ver .env.deploy.example).
+# Stacks: album-backend-pruebas y album-backend-prod. Este stack crea la red album-${APP_ENV}-net,
+# a la que se une el stack del frontend del mismo ambiente: se levanta ANTES que el del frontend.
+# Contrato con el frontend: docs/api/contratos.md#fase-2-despliegue.
+
+# Igual al nombre del stack de Portainer (que lo pisa con el suyo). Evita que un `docker compose`
+# sin -p use el proyecto `album-backend` del docker-compose.yml de desarrollo.
+name: album-backend-${APP_ENV:?Falta APP_ENV (pruebas o prod)}
+
+# Configuración compartida por backend y migrator (los dos validan todas las variables al arrancar).
+x-backend-env: &backend-env
+  NODE_ENV: production
+  APP_ENV: ${APP_ENV:?Falta APP_ENV (pruebas o prod)}
+  PORT: '3000'
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgresql://${POSTGRES_USER:?Falta POSTGRES_USER}:${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?Falta POSTGRES_DB}
+  CORS_ORIGINS: ${CORS_ORIGINS:?Falta CORS_ORIGINS (URL pública del frontend de este ambiente)}
+  TRUST_PROXY: '1'
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Falta PUBLIC_BASE_URL (URL pública del frontend de este ambiente)}
+  UPLOADS_DIR: /app/uploads
+  SESSION_SECRET: ${SESSION_SECRET:?Falta SESSION_SECRET (al menos 32 caracteres)}
+  ADMIN_INITIAL_USERNAME: ${ADMIN_INITIAL_USERNAME:?Falta ADMIN_INITIAL_USERNAME}
+  ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:?Falta ADMIN_INITIAL_PASSWORD}
+  MAX_PHOTOS_PER_UPLOAD: ${MAX_PHOTOS_PER_UPLOAD:-4}
+
+services:
+  backend:
+    build:
+      context: .
+    image: album-backend:${APP_ENV:?Falta APP_ENV (pruebas o prod)}
+    pull_policy: build # fuerza el rebuild en cada redeploy (Compose >= 2.17)
+    platform: linux/amd64
+    restart: unless-stopped
+    ports:
+      - '${BACKEND_HOST_PORT:?Falta BACKEND_HOST_PORT (puerto del host para el backend)}:3000'
+    environment: *backend-env
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    networks: [app-net]
+    # El servidor espera hasta 10 s a que terminen los requests en curso al apagarse.
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:'+(process.env.PORT||3000)+'/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+
+  # Corre las migraciones (y los seeds si SEED=true) una vez por deploy y termina.
+  migrator:
+    build:
+      context: .
+      target: build # stage con dev deps (tsx, drizzle)
+    image: album-backend-migrator:${APP_ENV:?Falta APP_ENV (pruebas o prod)}
+    pull_policy: build
+    platform: linux/amd64
+    restart: 'no'
+    # $$SEED = variable del contenedor (la resuelve el shell, no Portainer/compose).
+    command: sh -c "pnpm db:migrate && if [ \"$$SEED\" = \"true\" ]; then pnpm seed; fi"
+    environment:
+      <<: *backend-env
+      SEED: ${SEED:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [app-net]
+
+  # PostgreSQL 16 sin puerto publicado: solo lo alcanzan backend y migrator por la red del stack.
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Falta POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?Falta POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER:?Falta POSTGRES_USER}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [app-net]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" || pg_isready']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+# Portainer prefija los volúmenes con el nombre del stack: cada ambiente tiene su base y sus fotos.
+# Borrar el stack con sus volúmenes borra la base y TODAS las fotos.
+volumes:
+  pgdata:
+  uploads:
+
+networks:
+  app-net:
+    # Nombre fijo: el stack del frontend del mismo ambiente se une como red externa.
+    name: album-${APP_ENV:?Falta APP_ENV (pruebas o prod)}-net
+    driver: bridge

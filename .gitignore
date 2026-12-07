@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+
+# Variables de entorno: solo se commitea el ejemplo y la configuración de pruebas.
+.env*
+!.env.example
+!.env.deploy.example
+!.env.test
+
+# Fotos subidas (UPLOADS_DIR)
+uploads/
+
+*.log
+.DS_Store

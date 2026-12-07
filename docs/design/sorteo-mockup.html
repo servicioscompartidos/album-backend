@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pantalla de sorteo · Mockup de juegos</title>
+<style>
+  :root{
+    --azul-uno:#002E6D; --azul-medio:#005895; --azul-acento:#0087CC;
+    --amarillo:#FFD100; --oro:#E5BF45; --blanco:#FFFFFF; --hielo:#E2EAF2;
+    --noche:#101820; --gris-uno:#BDC5CA;
+    --f-titular:"Univers LT Std 85 Extra Black","Univers Extra Black","Helvetica Neue",Arial,sans-serif;
+    --f-texto:"Univers LT Std 55 Roman","Univers","Helvetica Neue",Arial,sans-serif;
+    --f-cond:"Univers LT Std 57 Condensed","Univers Condensed","Arial Narrow",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--noche);overflow:hidden;font-family:var(--f-texto);color:#fff}
+  button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
+
+  /* ===== Barra del mockup (para elegir juego; no es parte de la pantalla) ===== */
+  .toolbar{display:flex;align-items:center;gap:14px;padding:10px 16px;background:#0b1117;border-bottom:1px solid #22303d;flex-wrap:wrap}
+  .toolbar .lbl{font-family:var(--f-cond);text-transform:uppercase;letter-spacing:.12em;font-size:12px;color:var(--gris-uno)}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap}
+  .tabs button{padding:7px 14px;border-radius:999px;font-family:var(--f-cond);font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:13px;color:var(--gris-uno);border:1px solid #2b3a48}
+  .tabs button.on{background:var(--amarillo);color:var(--azul-uno);border-color:var(--amarillo)}
+  .tabs button small{opacity:.6;margin-left:4px;font-weight:400}
+  .desc{flex:1;min-width:260px;font-size:13px;color:#dbe3ea}
+  .desc b{color:var(--amarillo);font-family:var(--f-cond);letter-spacing:.06em;text-transform:uppercase}
+  .reset{padding:7px 14px;border-radius:999px;border:1px solid #2b3a48;font-family:var(--f-cond);text-transform:uppercase;letter-spacing:.08em;font-size:12px;color:var(--gris-uno)}
+
+  /* ===== Escenario 1920x1080 escalado ===== */
+  .wrap{position:relative;margin:0 auto}
+  .stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;background:var(--azul-uno)}
+  .deco{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  .deco i{position:absolute;background:var(--azul-medio);opacity:.28;transform:skewX(-24.5deg)}
+
+  header.top{position:relative;height:118px;display:flex;align-items:center;gap:36px;padding:0 48px;background:var(--azul-uno);border-bottom:8px solid var(--azul-acento);z-index:2}
+  .logo-slot{display:flex;align-items:center;height:56px;padding:0 20px;border:2px dashed rgba(255,255,255,.5);border-radius:8px;font-family:var(--f-cond);font-size:15px;letter-spacing:.14em;color:rgba(255,255,255,.85)}
+  .rifa{flex:1}
+  .eyebrow{font-family:var(--f-texto);text-transform:uppercase;letter-spacing:.32em;font-size:15px;color:var(--amarillo)}
+  .rifa h1{font-family:var(--f-titular);font-weight:900;text-transform:uppercase;letter-spacing:.03em;font-size:40px;margin-top:6px}
+  .stats{display:flex;gap:36px}
+  .stat{text-align:right}
+  .stat b{display:block;font-family:var(--f-titular);font-weight:900;font-size:46px;line-height:1;color:#fff}
+  .stat span{font-family:var(--f-cond);text-transform:uppercase;letter-spacing:.14em;font-size:14px;color:var(--gris-uno)}
+
+  .body{position:relative;z-index:1;display:grid;grid-template-columns:400px 1fr 380px;gap:32px;padding:32px 40px;height:calc(1080px - 126px)}
+  .panel{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:24px;display:flex;flex-direction:column;min-height:0}
+  .panel h2{font-family:var(--f-titular);font-weight:900;text-transform:uppercase;letter-spacing:.06em;font-size:22px}
+  .hint{font-family:var(--f-cond);font-size:14px;letter-spacing:.06em;color:var(--gris-uno);margin:6px 0 16px}
+  kbd{display:inline-block;min-width:26px;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.14);border-bottom:2px solid rgba(0,0,0,.35);font-family:var(--f-cond);font-size:13px;color:#fff;text-align:center}
+
+  /* Premios */
+  .prizes{list-style:none;display:flex;flex-direction:column;gap:10px;overflow:auto}
+  .prize{display:grid;grid-template-columns:22px 56px 1fr;gap:12px;align-items:center;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.07);border:2px solid transparent;cursor:pointer;user-select:none}
+  .prize .grip{color:var(--gris-uno);cursor:grab;font-size:18px;line-height:1;text-align:center}
+  .prize .thumb{width:56px;height:56px;border-radius:10px;background:var(--azul-medio);display:grid;place-items:center}
+  .prize .thumb svg{width:28px;height:28px;color:#fff}
+  .prize .n{font-family:var(--f-cond);font-weight:700;font-size:19px;letter-spacing:.02em}
+  .prize .q{font-family:var(--f-cond);font-size:14px;color:var(--gris-uno);margin-top:3px;letter-spacing:.06em;text-transform:uppercase}
+  .prize.sel{background:var(--amarillo);color:var(--azul-uno);border-color:var(--amarillo)}
+  .prize.sel .q,.prize.sel .grip{color:var(--azul-medio)}
+  .prize.sel .thumb{background:var(--azul-uno)}
+  .prize.empty{opacity:.4}
+  .prize.empty .q{text-decoration:line-through}
+  .prize.drag{opacity:.35}
+  .prize.over{border-color:var(--azul-acento);border-style:dashed}
+
+  /* Centro */
+  .center{display:flex;flex-direction:column;align-items:center;min-height:0}
+  .banner{text-align:center;height:128px}
+  .banner .eyebrow{font-size:16px}
+  .banner .pname{font-family:var(--f-titular);font-weight:900;text-transform:uppercase;letter-spacing:.03em;font-size:56px;line-height:1.05;margin-top:8px}
+  .banner .pleft{font-family:var(--f-cond);font-size:18px;letter-spacing:.12em;text-transform:uppercase;color:var(--gris-uno);margin-top:6px}
+  #game{position:relative;width:1032px;height:640px;display:grid;place-items:center}
+  .go{margin-top:14px;display:flex;align-items:center;gap:18px}
+  .btn-go{height:92px;padding:0 64px;border-radius:999px;background:var(--amarillo);color:var(--azul-uno);font-family:var(--f-titular);font-weight:900;font-size:38px;letter-spacing:.12em;text-transform:uppercase;box-shadow:0 10px 0 #b89400, 0 18px 40px rgba(0,0,0,.35);transition:transform .08s, box-shadow .08s}
+  .btn-go:active{transform:translateY(6px);box-shadow:0 4px 0 #b89400, 0 10px 20px rgba(0,0,0,.35)}
+  .btn-go:disabled{filter:grayscale(.6) brightness(.8);cursor:not-allowed}
+  .go .hint{margin:0}
+
+  /* Ganadores */
+  .winners{list-style:none;display:flex;flex-direction:column;gap:10px;overflow:auto}
+  .winners li{padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.07);display:grid;grid-template-columns:1fr auto;gap:2px 10px}
+  .winners li:first-child{background:rgba(255,209,0,.16);outline:1px solid rgba(255,209,0,.5)}
+  .winners .wn{font-family:var(--f-cond);font-weight:700;font-size:19px}
+  .winners .wt{font-family:var(--f-cond);font-size:14px;color:var(--gris-uno);text-align:right}
+  .winners .wp{grid-column:1/-1;font-size:14px;color:var(--amarillo)}
+  .empty-msg{font-size:15px;color:var(--gris-uno);line-height:1.5}
+
+  /* ===== Juego 1: Rodillo ===== */
+  .reel{position:relative;width:860px;height:520px;overflow:hidden;border-radius:20px;background:var(--noche);
+        -webkit-mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent);mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent)}
+  .reel-strip{position:absolute;left:0;right:0;top:0;will-change:transform}
+  .reel-row{height:104px;display:flex;align-items:center;justify-content:center;font-family:var(--f-titular);font-weight:900;text-transform:uppercase;letter-spacing:.03em;font-size:46px;color:rgba(255,255,255,.55);white-space:nowrap}
+  .reel-row.hit{color:var(--azul-uno);background:var(--amarillo);margin:0 30px;border-radius:10px}
+  .reel-frame{position:absolute;left:24px;right:24px;top:208px;height:104px;border:6px solid var(--amarillo);border-radius:16px;pointer-events:none;transition:background .3s}
+  .reel-frame.hit{box-shadow:0 0 50px rgba(255,209,0,.55)}
+  .reel-wrap{position:relative;width:860px;height:520px}
+  .reel-wrap .reel-frame{z-index:3}
+  .reel-wrap .arrowL,.reel-wrap .arrowR{position:absolute;top:240px;width:0;height:0;border:20px solid transparent;z-index:4}
+  .reel-wrap .arrowL{left:-6px;border-left:26px solid var(--amarillo)}
+  .reel-wrap .arrowR{right:-6px;border-right:26px solid var(--amarillo)}
+
+  /* ===== Juego 4: Números ===== */
+  .nums{display:flex;flex-direction:column;align-items:center;gap:28px}
+  .digits{display:flex;gap:18px;align-items:center}
+  .hash{font-family:var(--f-titular);font-weight:900;font-size:150px;color:var(--amarillo);margin-right:6px}
+  .digit{width:200px;height:290px;border-radius:22px;background:var(--noche);overflow:hidden;position:relative;border:6px solid var(--azul-acento)}
+  .digit.done{border-color:var(--amarillo)}
+  .dstrip{position:absolute;left:0;right:0;top:0;will-change:transform}
+  .dstrip div{height:278px;display:grid;place-items:center;font-family:var(--f-titular);font-weight:900;font-size:200px;line-height:1;color:#fff}
+  .num-name{height:70px;font-family:var(--f-titular);font-weight:900;text-transform:uppercase;font-size:52px;letter-spacing:.03em;color:var(--amarillo);opacity:0;transform:translateY(16px);transition:all .5s}
+  .num-name.show{opacity:1;transform:none}
+
+  /* ===== Juego 5: Carrera ===== */
+  .race{width:1000px;display:flex;flex-direction:column;gap:12px}
+  .lane{position:relative;height:84px;border-radius:14px;background:rgba(255,255,255,.07);overflow:hidden}
+  .lane::after{content:"";position:absolute;right:0;top:0;bottom:0;width:26px;background:repeating-conic-gradient(#fff 0 25%,var(--noche) 0 50%) 0 0/13px 13px}
+  .runner{position:absolute;left:8px;top:8px;display:flex;align-items:center;gap:12px;will-change:transform}
+  .runner .ball{width:68px;height:68px;border-radius:50%;display:grid;place-items:center;font-family:var(--f-titular);font-weight:900;font-size:24px;color:var(--azul-uno);background:var(--hielo);flex:none}
+  .runner .tag{font-family:var(--f-cond);font-weight:700;font-size:20px;white-space:nowrap;color:#fff}
+  .lane.win{background:rgba(255,209,0,.18)}
+  .lane.win .ball{background:var(--amarillo)}
+  .race-note{font-family:var(--f-cond);font-size:16px;color:var(--gris-uno);letter-spacing:.06em;text-align:center;margin-top:6px}
+
+  .canvas-note{position:absolute;bottom:4px;left:0;right:0;text-align:center;font-family:var(--f-cond);font-size:16px;letter-spacing:.06em;color:var(--gris-uno)}
+
+  /* ===== Ganador ===== */
+  .overlay{position:absolute;inset:0;z-index:20;background:rgba(0,26,64,.82);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .35s}
+  .overlay.show{opacity:1;pointer-events:auto}
+  .card{width:1100px;text-align:center;padding:64px 56px 52px;border-radius:28px;background:var(--azul-uno);border:4px solid var(--amarillo);box-shadow:0 40px 90px rgba(0,0,0,.5);transform:scale(.85);transition:transform .45s cubic-bezier(.2,1.4,.4,1)}
+  .overlay.show .card{transform:none}
+  .card .eyebrow{font-size:22px}
+  .card .wname{font-family:var(--f-titular);font-weight:900;text-transform:uppercase;font-size:96px;line-height:1;letter-spacing:.02em;margin:22px 0 18px}
+  .card .wprize{display:inline-flex;align-items:center;gap:14px;padding:14px 28px;border-radius:999px;background:var(--amarillo);color:var(--azul-uno);font-family:var(--f-cond);font-weight:700;font-size:32px;letter-spacing:.04em}
+  .card .wmeta{margin-top:24px;font-family:var(--f-cond);font-size:20px;color:var(--gris-uno);letter-spacing:.08em;text-transform:uppercase}
+
+  .toast{position:absolute;left:50%;bottom:36px;transform:translate(-50%,30px);opacity:0;transition:all .3s;z-index:30;padding:16px 28px;border-radius:999px;background:var(--noche);border:2px solid var(--amarillo);font-family:var(--f-cond);font-size:22px;letter-spacing:.04em}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  #confetti{position:absolute;inset:0;z-index:25;pointer-events:none}
+</style>
+</head>
+<body>
+
+<div class="toolbar" id="toolbar">
+  <span class="lbl">Juego:</span>
+  <div class="tabs" id="tabs">
+    <button data-g="rodillo" class="on">Rodillo<small>1</small></button>
+    <button data-g="ruleta">Ruleta<small>2</small></button>
+    <button data-g="tombola">Tómbola<small>3</small></button>
+    <button data-g="numeros">Números<small>4</small></button>
+    <button data-g="carrera">Carrera<small>5</small></button>
+  </div>
+  <div class="desc" id="desc"></div>
+  <button class="reset" id="reset">Reiniciar demo</button>
+</div>
+
+<div class="wrap" id="wrap">
+<div class="stage" id="stage">
+  <div class="deco"><i style="left:1380px;top:-200px;width:520px;height:900px"></i><i style="left:-260px;top:620px;width:420px;height:700px"></i></div>
+
+  <header class="top">
+    <div class="logo-slot">LOGO UNO · positivo</div>
+    <div class="rifa"><div class="eyebrow">Gran rifa</div><h1>Rifa de fin de año 2026</h1></div>
+    <div class="stats">
+      <div class="stat"><b id="sElig">0</b><span>Participantes</span></div>
+      <div class="stat"><b id="sPrem">0</b><span>Premios restantes</span></div>
+      <div class="stat"><b id="sWin">0</b><span>Ganadores</span></div>
+    </div>
+  </header>
+
+  <div class="body">
+    <aside class="panel">
+      <h2>Premios</h2>
+      <div class="hint">Arrastra ⠿ para ordenar · <kbd>←</kbd> <kbd>→</kbd> para elegir</div>
+      <ul class="prizes" id="prizes"></ul>
+    </aside>
+
+    <main class="center">
+      <div class="banner">
+        <div class="eyebrow">Se sortea</div>
+        <div class="pname" id="pName">—</div>
+        <div class="pleft" id="pLeft"></div>
+      </div>
+      <div id="game"></div>
+      <div class="go">
+        <button class="btn-go" id="go">Sortear</button>
+        <div class="hint"><kbd>Espacio</kbd></div>
+      </div>
+    </main>
+
+    <aside class="panel">
+      <h2>Ganadores</h2>
+      <div class="hint">Salen de la lista y no vuelven a participar</div>
+      <ul class="winners" id="winners"></ul>
+    </aside>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="card">
+      <div class="eyebrow">¡Tenemos ganador!</div>
+      <div class="wname" id="wName"></div>
+      <div class="wprize" id="wPrize"></div>
+      <div class="wmeta" id="wMeta"></div>
+    </div>
+  </div>
+  <canvas id="confetti" width="1920" height="1080"></canvas>
+  <div class="toast" id="toast"></div>
+</div>
+</div>
+
+<script>
+/* ================= Datos de ejemplo (ficticios) ================= */
+const NAMES = ["Ana Torres","Luis Hernández","María López","Carlos Ramírez","Sofía Martínez","Jorge Castillo","Valeria Gómez","Diego Flores","Fernanda Ruiz","Ricardo Medina","Paola Sánchez","Andrés Vega","Daniela Ortiz","Miguel Navarro","Camila Reyes","Javier Morales","Lucía Herrera","Roberto Aguilar","Gabriela Cruz","Fernando Rojas","Mariana Jiménez","Alejandro Díaz","Natalia Castro","Eduardo Vargas","Isabel Romero","Sergio Mendoza","Claudia Guerrero","Raúl Domínguez","Patricia Salazar","Óscar Cortés","Adriana Ríos","Héctor Molina","Verónica Peña","Arturo León","Mónica Fuentes","Pablo Campos","Rosa Delgado","Emilio Ibarra","Carmen Soto","Iván Cabrera","Teresa Acosta","Gustavo Luna","Alicia Paredes","Manuel Espinoza","Elena Bravo","Rodrigo Valdez","Silvia Pineda","Tomás Zamora","Beatriz Lara","Hugo Carrillo","Laura Montes","Ernesto Ochoa","Diana Villalobos","Francisco Rangel","Julia Estrada","Marco Cervantes","Liliana Quintero","Alberto Sandoval","Regina Beltrán","Joaquín Treviño"];
+const PRIZES0 = [
+  {id:1,name:"Día libre",qty:3},
+  {id:2,name:"Tarjeta de regalo $500",qty:5},
+  {id:3,name:"Audífonos inalámbricos",qty:3},
+  {id:4,name:"Smartwatch",qty:2},
+  {id:5,name:"Bicicleta",qty:1},
+  {id:6,name:"Pantalla 55\"",qty:1},
+];
+const GAMES = {
+  rodillo:"<b>Recomendado.</b> Funciona con 10 o con 1.000 personas y el nombre siempre se lee desde lejos. Dura unos 5 segundos.",
+  ruleta:"<b>Clásica.</b> Muy reconocible, pero con más de ~30 participantes los nombres ya no caben en los gajos.",
+  tombola:"<b>Muy de evento.</b> Bolas con números en un bombo. Necesita un número por participante (aquí: número de la rifa).",
+  numeros:"<b>Suspenso.</b> El número se revela dígito por dígito y luego el nombre. También necesita un número por participante.",
+  carrera:"<b>Show.</b> Divertida, pero solo corren 6 finalistas elegidos al azar; es lenta y puede sentirse arreglada.",
+};
+
+let people, prizes, winners, selId, gameKey="rodillo", busy=false, overlayOpen=false;
+function resetData(){
+  people = NAMES.map((n,i)=>({id:i+1,num:i+1,name:n,won:false}));
+  prizes = PRIZES0.map(p=>({...p,avail:p.qty}));
+  winners = [];
+  selId = prizes[0].id;
+}
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const eligible = () => people.filter(p=>!p.won);
+const secureInt = n => { const a=new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
+const pick = arr => arr[Math.floor(Math.random()*arr.length)];
+const shuffle = a => { a=[...a]; for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+const pad3 = n => String(n).padStart(3,"0");
+const initials = n => n.split(" ").map(w=>w[0]).slice(0,2).join("");
+
+/* ================= Escalado 1920x1080 ================= */
+function fit(){
+  const tb=$("toolbar").offsetHeight, w=innerWidth, h=innerHeight-tb;
+  const s=Math.min(w/1920,h/1080);
+  $("stage").style.transform=`scale(${s})`;
+  $("wrap").style.width=1920*s+"px"; $("wrap").style.height=1080*s+"px";
+}
+addEventListener("resize",fit);
+
+/* ================= Render de paneles ================= */
+const GIFT='<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7c-1.5-3-5-3.5-5-1.2C7 7 9 7 12 7zm0 0c1.5-3 5-3.5 5-1.2C17 7 15 7 12 7z"/></svg>';
+function renderPrizes(){
+  const ul=$("prizes");
+  ul.innerHTML = prizes.map((p,i)=>`<li class="prize${p.id===selId?" sel":""}${p.avail===0?" empty":""}" draggable="true" data-id="${p.id}">
+      <span class="grip">⠿</span><span class="thumb">${GIFT}</span>
+      <span><div class="n">${i+1}. ${esc(p.name)}</div><div class="q">Quedan ${p.avail} de ${p.qty}</div></span></li>`).join("");
+}
+function renderStats(){
+  $("sElig").textContent = eligible().length;
+  $("sPrem").textContent = prizes.reduce((a,p)=>a+p.avail,0);
+  $("sWin").textContent = winners.length;
+  const p = prizes.find(x=>x.id===selId);
+  $("pName").textContent = p ? p.name : "—";
+  $("pLeft").textContent = p ? (p.avail ? `Quedan ${p.avail} de ${p.qty}` : "Sin unidades: elige otro premio") : "";
+  $("go").disabled = busy;
+}
+function renderWinners(){
+  $("winners").innerHTML = winners.length
+    ? winners.map(w=>`<li><span class="wn">${esc(w.name)}</span><span class="wt">${w.time}</span><span class="wp">${esc(w.prize)}</span></li>`).join("")
+    : `<li class="empty-msg" style="background:none">Todavía no hay ganadores. Elige un premio y presiona <kbd>Espacio</kbd>.</li>`;
+}
+function renderAll(){ renderPrizes(); renderStats(); renderWinners(); }
+
+/* Selección y orden de premios */
+$("prizes").addEventListener("click",e=>{ const li=e.target.closest(".prize"); if(!li||busy) return; selId=+li.dataset.id; renderAll(); });
+let dragId=null;
+$("prizes").addEventListener("dragstart",e=>{ const li=e.target.closest(".prize"); dragId=+li.dataset.id; li.classList.add("drag"); e.dataTransfer.effectAllowed="move"; });
+$("prizes").addEventListener("dragend",()=>{ dragId=null; renderPrizes(); });
+$("prizes").addEventListener("dragover",e=>{ e.preventDefault(); document.querySelectorAll(".prize.over").forEach(x=>x.classList.remove("over")); const li=e.target.closest(".prize"); if(li&&+li.dataset.id!==dragId) li.classList.add("over"); });
+$("prizes").addEventListener("drop",e=>{
+  e.preventDefault(); const li=e.target.closest(".prize"); if(!li||dragId==null) return;
+  const from=prizes.findIndex(p=>p.id===dragId), to=prizes.findIndex(p=>p.id===+li.dataset.id);
+  const [m]=prizes.splice(from,1); prizes.splice(to,0,m); renderAll();
+});
+function movePrize(d){
+  if(busy) return;
+  const i=prizes.findIndex(p=>p.id===selId);
+  selId = prizes[(i+d+prizes.length)%prizes.length].id; renderAll();
+}
+
+/* ================= Juegos ================= */
+const area = $("game");
+let loopStop = null;
+function stopLoop(){ if(loopStop){ loopStop(); loopStop=null; } }
+
+const games = {
+  /* ---------- 1. Rodillo ---------- */
+  rodillo:{
+    ROW:104,
+    mount(){
+      area.innerHTML=`<div class="reel-wrap"><div class="reel"><div class="reel-strip" id="strip"></div></div><div class="reel-frame" id="rframe"></div><span class="arrowL"></span><span class="arrowR"></span></div>`;
+      const el=eligible(); const names=[]; for(let i=0;i<5;i++) names.push(el.length?pick(el).name:"—");
+      $("strip").innerHTML=names.map(n=>`<div class="reel-row">${esc(n)}</div>`).join("");
+    },
+    run(w,list){
+      return new Promise(res=>{
+        const strip=$("strip"), frame=$("rframe"); frame.classList.remove("hit");
+        const T=46, seq=[]; for(let i=0;i<T+3;i++) seq.push(pick(list).name); seq[T]=w.name;
+        strip.innerHTML=seq.map(n=>`<div class="reel-row">${esc(n)}</div>`).join("");
+        strip.style.transition="none"; strip.style.transform="translateY(0)"; strip.offsetHeight;
+        strip.style.transition="transform 5.2s cubic-bezier(.08,.72,.12,1)";
+        strip.style.transform=`translateY(${-(T-2)*this.ROW}px)`;
+        setTimeout(()=>{ strip.children[T].classList.add("hit"); frame.classList.add("hit"); res(); },5350);
+      });
+    }
+  },
+
+  /* ---------- 2. Ruleta ---------- */
+  ruleta:{
+    rot:0, list:[],
+    mount(){
+      area.innerHTML=`<canvas id="wheel" width="1032" height="640"></canvas><div class="canvas-note" id="wnote"></div>`;
+      this.list=eligible(); this.draw();
+    },
+    draw(hi=-1){
+      const c=$("wheel"); if(!c) return; const g=c.getContext("2d"); const L=this.list, n=L.length;
+      const cx=516, cy=330, R=292; g.clearRect(0,0,1032,640);
+      if(!n) return;
+      const a=2*Math.PI/n, cols=["#005895","#0087CC","#E2EAF2"];
+      for(let i=0;i<n;i++){
+        const s=this.rot+i*a; g.beginPath(); g.moveTo(cx,cy); g.arc(cx,cy,R,s,s+a); g.closePath();
+        const col = i===hi ? "#FFD100" : cols[i%3];
+        g.fillStyle=col; g.fill(); g.strokeStyle="rgba(0,46,109,.6)"; g.lineWidth=1.5; g.stroke();
+        if(a>0.1){
+          g.save(); g.translate(cx,cy); g.rotate(s+a/2); g.textAlign="right"; g.textBaseline="middle";
+          g.fillStyle=(col==="#E2EAF2"||col==="#FFD100")?"#002E6D":"#fff";
+          g.font=`700 ${Math.min(22,Math.max(12,a*R*0.55))}px "Univers Condensed","Arial Narrow",sans-serif`;
+          g.fillText(L[i].name,R-18,0); g.restore();
+        }
+      }
+      g.beginPath(); g.arc(cx,cy,R,0,2*Math.PI); g.lineWidth=12; g.strokeStyle="#FFD100"; g.stroke();
+      g.beginPath(); g.arc(cx,cy,54,0,2*Math.PI); g.fillStyle="#002E6D"; g.fill(); g.lineWidth=6; g.strokeStyle="#FFD100"; g.stroke();
+      // puntero
+      g.beginPath(); g.moveTo(cx-26,cy-R-34); g.lineTo(cx+26,cy-R-34); g.lineTo(cx,cy-R+18); g.closePath(); g.fillStyle="#FFD100"; g.fill();
+      g.lineWidth=4; g.strokeStyle="#002E6D"; g.stroke();
+      $("wnote").textContent = a>0.1 ? "" : `Con ${n} participantes los nombres no caben en la ruleta`;
+    },
+    run(w,list){
+      this.list=list; const n=list.length, a=2*Math.PI/n, i=list.indexOf(w);
+      const jitter=(Math.random()-.5)*0.6*a;
+      let target=-Math.PI/2-(i+.5)*a+jitter; const start=this.rot;
+      while(target<start) target+=2*Math.PI; target+=2*Math.PI*7;
+      const D=5600, t0=performance.now();
+      return new Promise(res=>{
+        const step=now=>{
+          const x=Math.min(1,(now-t0)/D), e=1-Math.pow(1-x,4);
+          this.rot=start+(target-start)*e; this.draw();
+          if(x<1) requestAnimationFrame(step); else { this.rot%=2*Math.PI; this.draw(i); setTimeout(res,250); }
+        };
+        requestAnimationFrame(step);
+      });
+    },
+    idle(){ this.list=eligible(); this.draw(); }
+  },
+
+  /* ---------- 3. Tómbola ---------- */
+  tombola:{
+    balls:[], spin:false, ang:0, out:null,
+    mount(){
+      area.innerHTML=`<canvas id="drum" width="1032" height="640"></canvas><div class="canvas-note">Se muestran hasta 36 bolas; en la versión real, todas</div>`;
+      this.makeBalls(eligible(), null);
+      let raf; const loop=()=>{ this.step(); this.draw(); raf=requestAnimationFrame(loop); }; raf=requestAnimationFrame(loop);
+      loopStop=()=>cancelAnimationFrame(raf);
+    },
+    C:{x:516,y:290,R:250}, r:24,
+    makeBalls(list,w){
+      let sample=shuffle(list).slice(0,36);
+      if(w && !sample.includes(w)) sample[0]=w;
+      const {x,y,R}=this.C;
+      this.balls=sample.map((p,k)=>({p, x:x+(Math.random()-.5)*R, y:y+R*0.3+Math.random()*R*0.5, vx:(Math.random()-.5)*2, vy:0}));
+      this.out=null;
+    },
+    step(){
+      const {x:cx,y:cy,R}=this.C, r=this.r;
+      if(this.spin) this.ang+=0.09;
+      for(const b of this.balls){
+        if(b===this.out?.b) continue;
+        b.vy+=0.38;
+        if(this.spin){
+          const dx=b.x-cx, dy=b.y-cy, d=Math.hypot(dx,dy)||1;
+          b.vx+=-dy/d*0.75+(Math.random()-.5)*1.6; b.vy+=dx/d*0.75+(Math.random()-.5)*1.6-0.25;
+        }
+        b.vx*=0.992; b.vy*=0.992; b.x+=b.vx; b.y+=b.vy;
+        const dx=b.x-cx, dy=b.y-cy, d=Math.hypot(dx,dy);
+        if(d>R-r){ const nx=dx/d, ny=dy/d; b.x=cx+nx*(R-r); b.y=cy+ny*(R-r); const dot=b.vx*nx+b.vy*ny; if(dot>0){ b.vx-=1.75*dot*nx; b.vy-=1.75*dot*ny; } }
+      }
+      const B=this.balls.filter(b=>b!==this.out?.b);
+      for(let i=0;i<B.length;i++) for(let j=i+1;j<B.length;j++){
+        const a=B[i], b=B[j], dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy);
+        if(d>0 && d<2*r){ const nx=dx/d, ny=dy/d, ov=(2*r-d)/2; a.x-=nx*ov; a.y-=ny*ov; b.x+=nx*ov; b.y+=ny*ov;
+          const rv=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny; if(rv<0){ const k=rv*0.9; a.vx+=k*nx; a.vy+=k*ny; b.vx-=k*nx; b.vy-=k*ny; } }
+      }
+    },
+    drawBall(g,x,y,r,label,win){
+      g.beginPath(); g.arc(x,y,r,0,2*Math.PI); g.fillStyle=win?"#FFD100":"#fff"; g.fill();
+      g.lineWidth=Math.max(2,r*0.1); g.strokeStyle=win?"#B89400":"#BDC5CA"; g.stroke();
+      g.fillStyle="#002E6D"; g.textAlign="center"; g.textBaseline="middle";
+      g.font=`900 ${Math.round(r*0.78)}px "Univers Extra Black","Helvetica Neue",Arial,sans-serif`; g.fillText(label,x,y+1);
+    },
+    draw(){
+      const c=$("drum"); if(!c) return; const g=c.getContext("2d"); const {x:cx,y:cy,R}=this.C;
+      g.clearRect(0,0,1032,640);
+      g.beginPath(); g.arc(cx,cy,R,0,2*Math.PI); g.fillStyle="rgba(255,255,255,.06)"; g.fill();
+      g.save(); g.translate(cx,cy); g.rotate(this.ang); g.strokeStyle="rgba(255,255,255,.12)"; g.lineWidth=3;
+      for(let k=0;k<6;k++){ g.rotate(Math.PI/3); g.beginPath(); g.moveTo(0,0); g.lineTo(R,0); g.stroke(); } g.restore();
+      // salida y bandeja
+      g.fillStyle="#005895"; g.fillRect(cx-36,cy+R-6,72,46);
+      g.beginPath(); g.ellipse(cx,598,120,22,0,0,2*Math.PI); g.fillStyle="rgba(0,0,0,.25)"; g.fill();
+      for(const b of this.balls){ if(b===this.out?.b) continue; this.drawBall(g,b.x,b.y,this.r,pad3(b.p.num),false); }
+      g.beginPath(); g.arc(cx,cy,R,0,2*Math.PI); g.lineWidth=10; g.strokeStyle="#FFD100"; g.stroke();
+      if(this.out){ const o=this.out; this.drawBall(g,o.x,o.y,o.r,pad3(o.b.p.num),true); }
+    },
+    run(w,list){
+      this.makeBalls(list,w); this.spin=true;
+      const b=this.balls.find(x=>x.p===w);
+      return new Promise(async res=>{
+        await sleep(3800); this.spin=false; await sleep(500);
+        const {x:cx,y:cy,R}=this.C; const sx=b.x, sy=b.y, t0=performance.now(), D=1300;
+        this.out={b,x:sx,y:sy,r:this.r};
+        const anim=now=>{
+          const x=Math.min(1,(now-t0)/D), e=1-Math.pow(1-x,3);
+          if(x<0.45){ const k=x/0.45; this.out.x=sx+(cx-sx)*k; this.out.y=sy+(cy+R+10-sy)*k; }
+          else { const k=(x-0.45)/0.55, ek=1-Math.pow(1-k,3); this.out.x=cx; this.out.y=cy+R+10+(560-(cy+R+10))*ek; this.out.r=this.r+(58-this.r)*ek; }
+          if(x<1) requestAnimationFrame(anim); else setTimeout(res,450);
+        };
+        requestAnimationFrame(anim);
+      });
+    }
+  },
+
+  /* ---------- 4. Números ---------- */
+  numeros:{
+    H:278,
+    mount(){
+      const col=()=>`<div class="digit"><div class="dstrip">${Array.from({length:60},(_,k)=>`<div>${k%10}</div>`).join("")}</div></div>`;
+      area.innerHTML=`<div class="nums"><div class="digits"><span class="hash">#</span>${col()}${col()}${col()}</div><div class="num-name" id="numName"></div></div>`;
+    },
+    run(w){
+      const ds=[...area.querySelectorAll(".digit")], strips=[...area.querySelectorAll(".dstrip")], digits=pad3(w.num).split("").map(Number);
+      $("numName").classList.remove("show");
+      return new Promise(res=>{
+        strips.forEach((s,k)=>{
+          ds[k].classList.remove("done");
+          s.style.transition="none"; s.style.transform="translateY(0)"; s.offsetHeight;
+          const dur=2.3+k*1.2;
+          s.style.transition=`transform ${dur}s cubic-bezier(.12,.75,.2,1)`;
+          s.style.transform=`translateY(${-(40+digits[k])*this.H}px)`;
+          setTimeout(()=>ds[k].classList.add("done"),dur*1000);
+        });
+        setTimeout(()=>{ $("numName").textContent=w.name; $("numName").classList.add("show"); },4900);
+        setTimeout(res,5900);
+      });
+    }
+  },
+
+  /* ---------- 5. Carrera ---------- */
+  carrera:{
+    mount(){
+      area.innerHTML=`<div><div class="race" id="race">${Array.from({length:6},()=>`<div class="lane"><div class="runner"><span class="ball">?</span><span class="tag">Finalista al azar</span></div></div>`).join("")}</div><div class="race-note">Al sortear se eligen 6 finalistas y corren hasta la meta</div></div>`;
+    },
+    run(w,list){
+      const others=shuffle(list.filter(p=>p!==w)).slice(0,5), field=shuffle([w,...others]);
+      $("race").innerHTML=field.map(p=>`<div class="lane"><div class="runner"><span class="ball">${esc(initials(p.name))}</span><span class="tag">${esc(p.name)}</span></div></div>`).join("");
+      const lanes=[...$("race").children], runners=lanes.map(l=>l.querySelector(".runner"));
+      const track=1000-26-8-68, Tw=5600;
+      const T=field.map(p=>p===w?Tw:Tw+250+Math.random()*900);
+      const ph=field.map(()=>Math.random()*6.28), fr=field.map(()=>2+Math.random()*3), amp=field.map(()=>0.05+Math.random()*0.06);
+      const t0=performance.now(), end=Math.max(...T);
+      return new Promise(res=>{
+        let done=false;
+        const step=now=>{
+          const t=now-t0;
+          runners.forEach((r,k)=>{
+            const f=Math.min(1,t/T[k]);
+            const p=Math.min(1,Math.max(0,f+amp[k]*Math.sin(t/1000*fr[k]+ph[k])*f*(1-f)*4));
+            r.style.transform=`translateX(${p*track}px)`;
+          });
+          if(!done && t>=Tw){ done=true; lanes[field.indexOf(w)].classList.add("win"); setTimeout(res,700); }
+          if(t<end) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    }
+  }
+};
+
+function setGame(k){
+  if(busy) return;
+  gameKey=k; stopLoop();
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.g===k));
+  $("desc").innerHTML=GAMES[k];
+  games[k].mount();
+}
+$("tabs").addEventListener("click",e=>{ const b=e.target.closest("button[data-g]"); if(b) setGame(b.dataset.g); });
+
+/* ================= Sorteo ================= */
+let toastT;
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("show"),2600); }
+
+async function draw(){
+  if(overlayOpen){ closeOverlay(); return; }
+  if(busy) return;
+  const prize=prizes.find(p=>p.id===selId);
+  if(!prize || prize.avail<=0) return toast("Este premio ya no tiene unidades. Elige otro con ← →");
+  const list=eligible();
+  if(!list.length) return toast("No quedan participantes elegibles");
+
+  // Simula al backend: decide y guarda el resultado ANTES de animar.
+  const w=list[secureInt(list.length)];
+  w.won=true; prize.avail--;
+  const time=new Date().toLocaleTimeString("es-MX",{hour:"2-digit",minute:"2-digit"});
+  const result={name:w.name, num:w.num, prize:prize.name, time};
+
+  busy=true; renderStats();
+  await games[gameKey].run(w,list);
+  winners.unshift(result);
+  busy=false; renderAll();
+  showOverlay(result);
+}
+function showOverlay(r){
+  $("wName").textContent=r.name;
+  $("wPrize").innerHTML=`<span style="width:30px;height:30px;display:inline-block">${GIFT}</span>${esc(r.prize)}`;
+  $("wMeta").textContent=`Participante #${pad3(r.num)} · ${r.time} · Espacio para continuar`;
+  $("overlay").classList.add("show"); overlayOpen=true; confetti();
+}
+function closeOverlay(){
+  $("overlay").classList.remove("show"); overlayOpen=false;
+  if(games[gameKey].idle) games[gameKey].idle();
+}
+$("overlay").addEventListener("click",closeOverlay);
+$("go").addEventListener("click",draw);
+
+addEventListener("keydown",e=>{
+  if(e.code==="Space"||e.code==="Enter"){ e.preventDefault(); draw(); }
+  else if(e.key==="ArrowRight"||e.key==="ArrowDown"){ e.preventDefault(); if(!overlayOpen) movePrize(1); }
+  else if(e.key==="ArrowLeft"||e.key==="ArrowUp"){ e.preventDefault(); if(!overlayOpen) movePrize(-1); }
+  else if(/^[1-5]$/.test(e.key) && !overlayOpen){ setGame(Object.keys(GAMES)[+e.key-1]); }
+});
+
+/* ================= Confeti ================= */
+function confetti(){
+  const c=$("confetti"), g=c.getContext("2d"), cols=["#FFD100","#0087CC","#FFFFFF","#E5BF45","#005895"];
+  const P=Array.from({length:220},()=>({x:960+(Math.random()-.5)*300,y:520,vx:(Math.random()-.5)*26,vy:-Math.random()*26-8,w:10+Math.random()*12,h:6+Math.random()*8,r:Math.random()*6,vr:(Math.random()-.5)*.4,c:pick(cols)}));
+  const t0=performance.now();
+  const step=now=>{
+    g.clearRect(0,0,1920,1080);
+    for(const p of P){ p.vy+=0.55; p.vx*=0.99; p.x+=p.vx; p.y+=p.vy; p.r+=p.vr;
+      g.save(); g.translate(p.x,p.y); g.rotate(p.r); g.fillStyle=p.c; g.fillRect(-p.w/2,-p.h/2,p.w,p.h); g.restore(); }
+    if(now-t0<4200) requestAnimationFrame(step); else g.clearRect(0,0,1920,1080);
+  };
+  requestAnimationFrame(step);
+}
+
+// Evita que Espacio vuelva a "clickear" el último botón enfocado
+document.addEventListener("click",e=>{ const b=e.target.closest("button"); if(b) b.blur(); });
+
+/* ================= Inicio ================= */
+$("reset").addEventListener("click",()=>{ if(busy) return; closeOverlay(); resetData(); renderAll(); setGame(gameKey); });
+resetData(); renderAll(); setGame("rodillo"); fit();
+</script>
+</body>
+</html>

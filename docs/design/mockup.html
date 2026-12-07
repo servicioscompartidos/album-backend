@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Álbum del evento · Mockup responsive</title>
+<style>
+  :root{
+    --azul-uno:#002E6D; --azul-medio:#005895; --azul-acento:#0087CC;
+    --amarillo:#FFD100; --oro:#E5BF45; --blanco:#FFFFFF; --hielo:#E2EAF2;
+    --noche:#101820; --gris-uno:#BDC5CA; --texto-sec:#4A5867; --borde:#7A8793; --error:#B42318; --ok:#1d6b3e;
+    --f-titular:"Univers LT Std 85 Extra Black","Univers Extra Black","Helvetica Neue",Arial,sans-serif;
+    --f-texto:"Univers LT Std 55 Roman","Univers","Helvetica Neue",Arial,sans-serif;
+    --f-cond:"Univers LT Std 57 Condensed","Univers Condensed","Arial Narrow",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:var(--f-texto);background:#c9d3dd;color:var(--noche)}
+  button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
+  input,textarea{font:inherit}
+  .ico{width:18px;height:18px;flex:none}
+
+  /* ===== Barra del mockup (no es parte del diseño) ===== */
+  .mock{position:sticky;top:0;z-index:100;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--noche)}
+  .mock .lbl{font-family:var(--f-cond);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#6b7782}
+  .mock .grp{display:flex;gap:4px;flex-wrap:wrap}
+  .mock button{padding:6px 12px;border-radius:999px;font-family:var(--f-cond);font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--gris-uno)}
+  .mock button.on{background:var(--azul-acento);color:#fff}
+  .mock .dev button.on{background:var(--amarillo);color:var(--azul-uno)}
+  .mock .sp{flex:1}
+
+  /* ===== Marco del dispositivo: los estilos responden al ancho de este contenedor ===== */
+  .stagebox{padding:24px 12px 60px}
+  .device{container-type:inline-size;margin:0 auto;background:#fff;box-shadow:0 14px 50px rgba(0,46,109,.22);overflow:clip;position:relative;transition:width .25s}
+  .device[data-w="movil"]{width:390px;border-radius:36px;border:10px solid var(--noche);min-height:780px}
+  .device[data-w="tablet"]{width:820px;border-radius:24px;border:10px solid var(--noche);min-height:900px}
+  .device[data-w="escritorio"]{width:min(1280px,100%);border-radius:8px;min-height:760px}
+  .screen{display:none;min-height:inherit}
+  .screen.on{display:block}
+
+  /* ===== Componentes base (mobile first) ===== */
+  .eyebrow{font-family:var(--f-texto);text-transform:uppercase;letter-spacing:.28em;font-size:11px;color:var(--azul-medio)}
+  .h1{font-family:var(--f-titular);font-weight:900;text-transform:uppercase;letter-spacing:.03em;color:var(--azul-uno);font-size:28px;line-height:1.05}
+  .h2{font-family:var(--f-titular);font-weight:900;text-transform:uppercase;letter-spacing:.04em;color:var(--azul-uno);font-size:20px}
+  .muted{color:var(--texto-sec)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 20px;border-radius:999px;border:1.5px solid transparent;font-family:var(--f-cond);font-weight:700;font-size:14px;letter-spacing:.1em;text-transform:uppercase}
+  .btn-primario{background:var(--amarillo);color:var(--azul-uno)}
+  .btn-secundario{background:var(--azul-medio);color:#fff}
+  .btn-contorno{border-color:var(--azul-uno);color:var(--azul-uno);background:#fff}
+  .btn-contorno.light{background:transparent;border-color:rgba(255,255,255,.6);color:#fff}
+  .btn-peligro{border-color:var(--error);color:var(--error);background:#fff}
+  .btn-block{width:100%}
+  .icon-btn{width:44px;height:44px;border-radius:999px;display:inline-grid;place-items:center;background:#fff;color:var(--azul-uno);flex:none}
+  .icon-btn.ghost{background:rgba(255,255,255,.12);color:#fff}
+  .field{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+  .label{font-family:var(--f-cond);font-weight:700;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--azul-uno)}
+  .input{min-height:48px;padding:12px 14px;border:1.5px solid var(--borde);border-radius:10px;font-size:16px;color:var(--noche);background:#fff;width:100%}
+  .input:focus{outline:none;border-color:var(--azul-acento);box-shadow:0 0 0 3px rgba(0,135,204,.2)}
+  .help{font-size:12px;color:var(--texto-sec)}
+  .err{font-size:12px;color:var(--error)}
+  .logo-slot{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:1px dashed rgba(255,255,255,.6);border-radius:6px;font-family:var(--f-cond);font-size:11px;letter-spacing:.12em;color:#fff;white-space:nowrap}
+  .ph{background:linear-gradient(135deg,var(--azul-medio),var(--azul-acento))}
+  .ph.b{background:linear-gradient(160deg,var(--gris-uno),var(--hielo))}
+  .ph.c{background:linear-gradient(120deg,var(--azul-uno),var(--azul-medio))}
+  .ph.d{background:linear-gradient(140deg,var(--oro),var(--amarillo))}
+  .ph.e{background:linear-gradient(200deg,var(--noche),var(--azul-uno))}
+  .ph.f{background:linear-gradient(90deg,var(--azul-acento),var(--hielo))}
+
+  .app-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:var(--azul-uno);color:#fff;border-bottom:5px solid var(--azul-acento)}
+  .app-header .back{display:inline-flex;align-items:center;gap:6px;font-family:var(--f-cond);font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:#fff}
+  .app-header .ticket-mini{font-family:var(--f-cond);font-weight:700;font-size:13px;letter-spacing:.06em;background:var(--amarillo);color:var(--azul-uno);padding:5px 10px;border-radius:999px}
+
+  /* ===== 1. Registro ===== */
+  .reg{display:flex;flex-direction:column;min-height:inherit;background:var(--azul-uno)}
+  .reg-art{position:relative;overflow:hidden;color:#fff;padding:22px 20px 34px}
+  .reg-art::before{content:"";position:absolute;right:-90px;top:-40px;width:260px;height:420px;background:var(--azul-medio);opacity:.45;transform:skewX(-24.5deg)}
+  .reg-art::after{content:"";position:absolute;left:0;right:0;bottom:0;height:8px;background:var(--azul-acento)}
+  .reg-art > *{position:relative;z-index:1}
+  .reg-art .eyebrow{color:var(--amarillo);margin:30px 0 10px}
+  .reg-art .h1{color:#fff;font-size:32px}
+  .reg-art p{margin-top:10px;font-size:14px;line-height:1.5;opacity:.85}
+  .reg-form{flex:1;background:#fff;padding:26px 20px 28px}
+  .reg-form .h2{margin-bottom:6px}
+  .reg-form .intro{font-size:14px;color:var(--texto-sec);margin-bottom:20px;line-height:1.5}
+  .privacy{display:flex;gap:10px;align-items:flex-start;background:var(--hielo);border-radius:10px;padding:12px;font-size:13px;line-height:1.45;color:#2c3a47;margin:4px 0 18px}
+  .privacy svg{color:var(--azul-medio);margin-top:1px}
+
+  /* ===== 2. Boleto ===== */
+  .tk{min-height:inherit;background:var(--azul-uno);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px 22px;position:relative;overflow:hidden}
+  .tk::before{content:"";position:absolute;left:-80px;bottom:-60px;width:240px;height:380px;background:var(--azul-medio);opacity:.45;transform:skewX(-24.5deg)}
+  .tk > *{position:relative;z-index:1}
+  .check{width:64px;height:64px;border-radius:50%;background:var(--azul-acento);display:grid;place-items:center;margin-bottom:18px}
+  .tk .h1{color:#fff;font-size:34px}
+  .tk p{margin-top:8px;opacity:.85;font-size:15px}
+  .ticket{margin:28px 0 8px;width:100%;max-width:320px;background:var(--amarillo);color:var(--azul-uno);border-radius:18px;padding:22px 18px 20px;position:relative}
+  .ticket::before,.ticket::after{content:"";position:absolute;top:50%;width:26px;height:26px;border-radius:50%;background:var(--azul-uno);transform:translateY(-50%)}
+  .ticket::before{left:-13px}.ticket::after{right:-13px}
+  .ticket small{font-family:var(--f-cond);font-weight:700;letter-spacing:.2em;text-transform:uppercase;font-size:12px}
+  .ticket b{display:block;font-family:var(--f-titular);font-weight:900;font-size:78px;line-height:1;margin:6px 0 4px}
+  .ticket span{font-family:var(--f-cond);font-size:14px;letter-spacing:.04em}
+  .tk .note{font-size:13px;opacity:.75;margin:14px 0 22px;max-width:300px;line-height:1.45}
+
+  /* ===== 3. Álbum ===== */
+  .ev{padding:18px 16px 14px;background:var(--hielo)}
+  .ev .h1{margin:8px 0 8px;font-size:26px}
+  .ev p{font-size:14px;line-height:1.55;color:#2c3a47}
+  .ev .meta{display:flex;gap:10px;margin-top:10px;font-family:var(--f-cond);font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--azul-medio)}
+  .ev-actions{display:flex;gap:8px;margin-top:14px}
+  .ev-actions .btn{flex:1;min-height:44px;padding:0 12px;font-size:13px}
+  .ev-actions .desk{display:none}
+  .order{display:flex;justify-content:space-between;align-items:center;padding:12px 16px}
+  .tag{font-family:var(--f-cond);text-transform:uppercase;letter-spacing:.08em;font-size:12px;background:var(--azul-uno);color:#fff;padding:5px 12px;border-radius:999px}
+  .masonry{columns:2;column-gap:8px;padding:0 8px 8px}
+  .photo{break-inside:avoid;margin-bottom:8px;border-radius:10px;overflow:hidden;position:relative;cursor:pointer;display:block;width:100%}
+  .photo .ph{width:100%}
+  .photo .cap{position:absolute;left:0;right:0;bottom:0;padding:22px 10px 8px;background:linear-gradient(transparent,rgba(16,24,32,.8));color:#fff;font-size:12px;text-align:left;opacity:0;transition:opacity .15s}
+  .photo:hover .cap{opacity:1}
+  .skel{background:linear-gradient(90deg,var(--hielo),#f1f5f9,var(--hielo));background-size:200% 100%;animation:sh 1.4s infinite}
+  @keyframes sh{to{background-position:-200% 0}}
+  .loader{display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 0 20px;font-family:var(--f-cond);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--azul-medio)}
+  .spinner{width:26px;height:26px;border-radius:50%;border:3px solid var(--hielo);border-top-color:var(--azul-acento);animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .dock{position:sticky;bottom:0;z-index:5;padding:0 16px 16px;display:flex;flex-direction:column;gap:8px}
+  .fab{width:100%;box-shadow:0 10px 30px rgba(0,46,109,.35)}
+  .upl-pill{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:14px;background:var(--noche);color:#fff;font-size:13px}
+  .upl-pill .bar{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden}
+  .upl-pill .bar i{display:block;height:100%;width:62%;background:var(--azul-acento)}
+
+  /* ===== 4. Subir ===== */
+  .up{padding:18px 16px 24px}
+  .up-ev{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:12px;background:var(--hielo);margin-bottom:18px}
+  .up-ev .ph{width:54px;height:54px;border-radius:10px;flex:none}
+  .up-ev b{font-family:var(--f-titular);font-weight:900;text-transform:uppercase;color:var(--azul-uno);font-size:15px;letter-spacing:.03em}
+  .up-ev p{font-size:13px;color:var(--texto-sec);margin-top:3px;line-height:1.4}
+  .pickers{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .picker{display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 10px;border-radius:14px;border:2px dashed var(--azul-acento);background:var(--hielo);color:var(--azul-uno);font-family:var(--f-cond);font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase;text-align:center}
+  .picker svg{width:30px;height:30px;color:var(--azul-acento)}
+  .picker.desk{display:none}
+  .counter{display:flex;justify-content:space-between;align-items:center;margin:20px 0 10px}
+  .counter .label{color:var(--azul-medio)}
+  .pips{display:flex;gap:5px}.pips i{width:22px;height:6px;border-radius:3px;background:var(--azul-acento)}.pips i.off{background:var(--gris-uno)}
+  .file{display:grid;grid-template-columns:64px 1fr 32px;gap:12px;padding:12px;border:1px solid var(--gris-uno);border-radius:12px;margin-bottom:10px;align-items:start}
+  .file .ph{width:64px;height:64px;border-radius:8px}
+  .file .input{min-height:40px;padding:8px 10px;font-size:14px}
+  .status{display:flex;align-items:center;gap:8px;margin-top:8px;font-family:var(--f-cond);font-size:13px;letter-spacing:.03em}
+  .status.ok{color:var(--ok)}
+  .status.up{color:var(--azul-medio)}
+  .status.retry{color:#9a6700}
+  .pbar{flex:1;height:6px;border-radius:3px;background:var(--hielo);overflow:hidden}
+  .pbar i{display:block;height:100%;background:var(--azul-acento)}
+  .x{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--hielo);color:var(--azul-uno)}
+  .up-foot{position:sticky;bottom:0;padding:12px 16px 16px;background:#fff;border-top:1px solid var(--hielo);z-index:5}
+  .up-foot .help{text-align:center;margin-top:8px}
+  .toast{display:flex;align-items:center;gap:10px;margin:14px 0 4px;padding:12px 14px;border-radius:12px;background:#e3f4ea;color:var(--ok);font-family:var(--f-cond);font-weight:700;font-size:15px}
+
+  /* ===== 5. Foto ===== */
+  .ph-detail{background:var(--noche);min-height:inherit;color:#fff;display:flex;flex-direction:column}
+  .ph-detail .img{aspect-ratio:4/5;width:100%}
+  .ph-info{padding:18px 16px 22px;flex:1;display:flex;flex-direction:column;gap:14px}
+  .ph-info p{font-size:16px;line-height:1.5}
+  .ph-info .meta{font-family:var(--f-cond);font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--gris-uno)}
+  .ph-actions{display:flex;gap:10px}
+  .ph-actions .btn{flex:1}
+  .gone{margin:16px;padding:18px;border-radius:14px;background:rgba(255,255,255,.07);display:flex;gap:12px;align-items:flex-start;font-size:14px;line-height:1.5;color:#dbe3ea}
+  .gone b{display:block;color:#fff;font-family:var(--f-cond);font-size:15px;letter-spacing:.04em;margin-bottom:2px}
+  .qr-row{display:flex;gap:12px;align-items:center;padding:12px;border-radius:12px;background:rgba(255,255,255,.07)}
+  .qr{width:64px;height:64px;flex:none;background:conic-gradient(from 90deg at 2px 2px,#0000 90deg,var(--azul-uno) 0) 0 0/8px 8px;border:5px solid #fff;outline:2px solid #fff}
+  .qr-row small{font-family:var(--f-cond);font-size:13px;color:var(--gris-uno);line-height:1.4}
+
+  /* ===== 6. Presentación ===== */
+  .ss{background:var(--noche);color:#fff;min-height:inherit;display:flex;flex-direction:column}
+  .ss-top{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;font-family:var(--f-cond);font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--gris-uno)}
+  .ss-stage{flex:1;display:flex;align-items:center;justify-content:center;padding:0 8px;position:relative}
+  .ss-img{width:100%;aspect-ratio:3/4;max-height:520px;border-radius:6px;position:relative}
+  .ss-img .wm{position:absolute;right:10px;bottom:10px;font-family:var(--f-cond);font-size:10px;letter-spacing:.12em;color:rgba(255,255,255,.6);border:1px dashed rgba(255,255,255,.4);padding:3px 6px;border-radius:4px}
+  .arrow{display:none}
+  .progress{height:4px;background:rgba(255,255,255,.12);margin:12px 16px 0}
+  .progress i{display:block;height:100%;width:38%;background:var(--azul-acento)}
+  .ss-bottom{padding:12px 16px 18px}
+  .ss-bottom p{font-size:14px;line-height:1.45;color:#dbe3ea;margin-bottom:12px}
+  .ss-ctrl{display:flex;gap:8px}
+  .ss-ctrl .btn{flex:1;min-height:44px;font-size:12px;padding:0 10px}
+
+  /* ===== Tiempo real del álbum ===== */
+  .live{display:inline-flex;align-items:center;gap:6px;font-family:var(--f-cond);font-weight:700;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#1d6b3e;background:#e3f4ea;padding:4px 10px;border-radius:999px}
+  .live i{width:8px;height:8px;border-radius:50%;background:#1d6b3e;animation:blink 1.2s infinite}
+  .live.off{color:#9a6700;background:#fff4d6}
+  .live.off i{background:#9a6700}
+  @keyframes blink{50%{opacity:.25}}
+  .new-pill{position:sticky;top:10px;z-index:6;display:flex;justify-content:center;height:0;overflow:visible}
+  .new-pill button{transform:translateY(-6px);display:inline-flex;align-items:center;gap:6px;padding:9px 16px;border-radius:999px;background:var(--azul-uno);color:#fff;font-family:var(--f-cond);font-weight:700;font-size:13px;letter-spacing:.06em;box-shadow:0 8px 20px rgba(0,46,109,.35);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s}
+  .new-pill.show button{opacity:1;pointer-events:auto;transform:translateY(0)}
+  .photo.fresh{animation:fresh .7s cubic-bezier(.2,1.3,.4,1)}
+  .photo.fresh::after{content:"Nueva";position:absolute;left:8px;top:8px;background:var(--amarillo);color:var(--azul-uno);font-family:var(--f-cond);font-weight:700;font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:3px 8px;border-radius:999px}
+  @keyframes fresh{from{transform:scale(.6);opacity:0}}
+  .photo.leaving{animation:leave .4s forwards}
+  @keyframes leave{to{transform:scale(.8);opacity:0}}
+  .rt-demo{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 10px}
+  .rt-demo button{padding:6px 10px;border-radius:999px;border:1px dashed var(--borde);font-family:var(--f-cond);font-size:12px;color:var(--texto-sec)}
+
+  /* ===== 8. Admin: fotos ===== */
+  .adm{background:var(--hielo);min-height:inherit}
+  .adm-main{padding:16px}
+  .adm-title{display:flex;flex-direction:column;gap:12px;margin-bottom:14px}
+  .adm-title .h1{font-size:22px;margin-top:4px}
+  .seg{display:flex;background:#fff;border-radius:999px;padding:4px;gap:2px;margin-bottom:12px;width:max-content;max-width:100%}
+  .seg button{padding:7px 12px;border-radius:999px;font-family:var(--f-cond);font-weight:700;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--azul-uno)}
+  .seg button.on{background:var(--azul-uno);color:#fff}
+  .rows{display:flex;flex-direction:column;gap:10px}
+  .row{display:grid;grid-template-columns:72px 1fr;gap:12px;background:#fff;border-radius:12px;padding:10px}
+  .row .ph{width:72px;height:72px;border-radius:8px}
+  .row .d{font-size:14px;line-height:1.35}
+  .row .m{font-family:var(--f-cond);font-size:12px;color:var(--texto-sec);margin-top:4px;letter-spacing:.03em}
+  .row .acts{grid-column:1/-1;display:flex;gap:8px}
+  .row .acts .btn{flex:1;min-height:38px;font-size:12px;padding:0 10px}
+  .row.hidden-photo{opacity:.65}
+  .chip-st{display:inline-block;font-family:var(--f-cond);font-weight:700;font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:2px 8px;border-radius:999px;margin-left:6px;background:#fde2df;color:var(--error)}
+  .tbl-head{display:none}
+
+  /* ===================== TABLET / ESCRITORIO ===================== */
+  @container (min-width: 720px){
+    .app-header{padding:14px 32px}
+    .h1{font-size:40px}
+    .reg{flex-direction:row}
+    .reg-art{flex:1;padding:40px;display:flex;flex-direction:column;justify-content:center}
+    .reg-art::after{display:none}
+    .reg-art .h1{font-size:52px}
+    .reg-art p{font-size:16px;max-width:420px}
+    .reg-form{flex:0 0 440px;display:flex;flex-direction:column;justify-content:center;padding:48px}
+    .ev{padding:32px;display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end}
+    .ev .h1{font-size:40px}
+    .ev-actions{flex-direction:column;margin:0;min-width:230px}
+    .ev-actions .desk{display:inline-flex}
+    .order{padding:16px 32px}
+    .masonry{columns:3;column-gap:12px;padding:0 32px 12px}
+    .photo{margin-bottom:12px}
+    .dock{display:none}
+    .loader{padding-bottom:40px}
+    .up{max-width:760px;margin:0 auto;padding:32px}
+    .picker.desk{display:flex}
+    .pickers{grid-template-columns:1fr}
+    .pickers .picker:not(.desk){display:none}
+    .up-foot{display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:14px 32px}
+    .up-foot .btn{width:auto}
+    .up-foot .help{margin:0}
+    .ph-detail{flex-direction:row}
+    .ph-detail .img{flex:1;aspect-ratio:auto;min-height:600px}
+    .ph-info{flex:0 0 360px;padding:32px;justify-content:center}
+    .ss-stage{padding:0 24px;gap:16px}
+    .ss-img{aspect-ratio:16/10;max-height:560px}
+    .arrow{display:grid;place-items:center;width:52px;height:52px;border-radius:999px;background:rgba(255,255,255,.1);font-size:24px;flex:none}
+    .ss-bottom{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:16px 32px 24px}
+    .ss-bottom p{margin:0;max-width:600px}
+    .ss-ctrl .btn{flex:none;padding:0 20px}
+    .adm-main{padding:28px 32px}
+    .adm-title{flex-direction:row;justify-content:space-between;align-items:flex-end}
+    .rows{gap:0;background:#fff;border-radius:12px;overflow:hidden}
+    .tbl-head{display:grid;grid-template-columns:72px 1fr 180px 260px;gap:16px;padding:10px 14px;background:var(--azul-uno);color:#fff;font-family:var(--f-cond);font-weight:700;font-size:12px;letter-spacing:.1em;text-transform:uppercase}
+    .row{grid-template-columns:72px 1fr 180px 260px;gap:16px;border-radius:0;border-bottom:1px solid var(--hielo);align-items:center;padding:10px 14px}
+    .row .ph{width:72px;height:54px}
+    .row .acts{grid-column:auto;justify-content:flex-end}
+    .row .acts .btn{flex:none}
+  }
+  @container (min-width: 1100px){
+    .masonry{columns:4}
+  }
+</style>
+</head>
+<body>
+
+<div class="mock">
+  <span class="lbl">Pantalla</span>
+  <div class="grp" id="scr">
+    <button data-s="reg" class="on">Registro</button>
+    <button data-s="tk">Boleto</button>
+    <button data-s="album">Álbum</button>
+    <button data-s="up">Subir fotos</button>
+    <button data-s="foto">Foto (QR)</button>
+    <button data-s="ss">Presentación</button>
+    <button data-s="adm">Admin · fotos</button>
+  </div>
+  <span class="sp"></span>
+  <span class="lbl">Dispositivo</span>
+  <div class="grp dev" id="dev">
+    <button data-w="movil" class="on">Móvil</button>
+    <button data-w="tablet">Tablet</button>
+    <button data-w="escritorio">Escritorio</button>
+  </div>
+</div>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 20V9m0 0-4.5 4.5M12 9l4.5 4.5M5 4h14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13l11-6.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M7 5h4v14H7zM13 5h4v14h-4z"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.6" fill="currentColor"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 11v5M12 7.5v.5"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M3 3l18 18"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.9M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6"/></symbol>
+  <symbol id="i-del" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-zip" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M6 3h9l4 4v14H6zM11 3v2h2v2h-2v2h2v2h-2v3"/></symbol>
+</svg>
+
+<div class="stagebox">
+<div class="device" id="device" data-w="movil">
+
+  <!-- ===== 1. REGISTRO (inicio) ===== -->
+  <section class="screen on" id="reg">
+    <div class="reg">
+      <div class="reg-art">
+        <span class="logo-slot">LOGO UNO</span>
+        <div class="eyebrow">Bienvenido al evento</div>
+        <div class="h1">Convención anual 2026</div>
+        <p>14 de noviembre · Salón principal</p>
+      </div>
+      <form class="reg-form" onsubmit="go('tk');return false">
+        <div class="h2">Entra al evento</div>
+        <p class="intro">Solo tu nombre y tu correo. Con eso ya puedes subir fotos y participar.</p>
+        <div class="field"><label class="label" for="n">Nombre</label><input class="input" id="n" value="Ana Torres" autocomplete="name"></div>
+        <div class="field"><label class="label" for="m">Correo de trabajo</label><input class="input" id="m" type="email" value="ana.torres@empresa.com" autocomplete="email" inputmode="email"></div>
+        <div class="privacy"><svg class="ico"><use href="#i-info"/></svg>Las fotos que compartas serán visibles para los asistentes del evento.</div>
+        <button class="btn btn-primario btn-block" type="submit">Entrar al evento</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ===== 2. BOLETO ===== -->
+  <section class="screen" id="tk">
+    <div class="tk">
+      <div class="check"><svg style="width:34px;height:34px"><use href="#i-ok"/></svg></div>
+      <div class="h1">¡Listo, Ana!</div>
+      <p>Ya estás dentro de la Convención anual 2026</p>
+      <div class="ticket"><small>Tu boleto</small><b>#047</b><span>Convención anual 2026</span></div>
+      <p class="note">La próxima vez que escanees el QR desde este teléfono entras directo, sin formulario.</p>
+      <button class="btn btn-primario" style="min-width:240px" onclick="go('album')">Ir al álbum</button>
+    </div>
+  </section>
+
+  <!-- ===== 3. ÁLBUM ===== -->
+  <section class="screen" id="album">
+    <header class="app-header"><span class="logo-slot">LOGO UNO</span><span class="ticket-mini">Boleto #047</span></header>
+    <div class="ev">
+      <div>
+        <div class="eyebrow">Álbum del evento</div>
+        <div class="h1">Convención anual 2026</div>
+        <p>Tres días de conferencias, premiación y cena de gala. Sube tus fotos para que todos las vean.</p>
+        <div class="meta"><span>14 Nov 2026</span><span>·</span><span>248 fotos</span></div>
+      </div>
+      <div class="ev-actions">
+        <button class="btn btn-primario desk" onclick="go('up')"><svg class="ico"><use href="#i-up"/></svg>Subir fotos</button>
+        <button class="btn btn-secundario" onclick="go('ss')"><svg class="ico"><use href="#i-play"/></svg>Presentación</button>
+        <button class="btn btn-contorno"><svg class="ico"><use href="#i-qr"/></svg>Compartir</button>
+      </div>
+    </div>
+    <div class="order"><span class="tag">Más recientes primero</span><span class="live" id="live"><i></i><span>En vivo</span></span></div>
+    <div class="rt-demo"><span class="lbl" style="font-family:var(--f-cond);font-size:12px;color:var(--texto-sec);align-self:center">Simular:</span><button onclick="rtNew(true)">Foto nueva (arriba)</button><button onclick="rtNew(false)">Foto nueva (scrolleado)</button><button onclick="rtHide()">Admin oculta una</button><button onclick="rtConn()">Cortar conexión</button></div>
+    <div class="new-pill" id="pill"><button onclick="rtShowNew()">↑ <span id="pillN">0</span> fotos nuevas</button></div>
+    <div class="masonry" id="grid">
+      <button class="photo" onclick="go('foto')"><div class="ph" style="height:170px"></div><span class="cap">Bienvenida en el lobby</span></button>
+      <button class="photo" onclick="go('foto')"><div class="ph d" style="height:230px"></div><span class="cap">El equipo de ventas recibiendo el premio</span></button>
+      <button class="photo" onclick="go('foto')"><div class="ph c" style="height:140px"></div><span class="cap">Panel de innovación</span></button>
+      <button class="photo" onclick="go('foto')"><div class="ph b" style="height:200px"></div><span class="cap">Cena de gala</span></button>
+      <button class="photo" onclick="go('foto')"><div class="ph e" style="height:180px"></div></button>
+      <button class="photo" onclick="go('foto')"><div class="ph f" style="height:150px"></div><span class="cap">Registro de asistentes</span></button>
+      <button class="photo" onclick="go('foto')"><div class="ph" style="height:210px"></div><span class="cap">Foto grupal</span></button>
+      <button class="photo" onclick="go('foto')"><div class="ph d" style="height:160px"></div></button>
+      <div class="photo"><div class="skel" style="height:180px"></div></div>
+      <div class="photo"><div class="skel" style="height:140px"></div></div>
+      <div class="photo"><div class="skel" style="height:200px"></div></div>
+      <div class="photo"><div class="skel" style="height:160px"></div></div>
+    </div>
+    <div class="loader"><div class="spinner"></div>Cargando más fotos…</div>
+    <div class="dock">
+      <div class="upl-pill"><svg class="ico"><use href="#i-up"/></svg>Subiendo 2 de 3<span class="bar"><i></i></span></div>
+      <button class="btn btn-primario fab" onclick="go('up')"><svg class="ico"><use href="#i-up"/></svg>Subir fotos</button>
+    </div>
+  </section>
+
+  <!-- ===== 4. SUBIR FOTOS ===== -->
+  <section class="screen" id="up">
+    <header class="app-header"><button class="back" onclick="go('album')">← Álbum</button><span class="ticket-mini">Boleto #047</span></header>
+    <div class="up">
+      <div class="up-ev"><div class="ph"></div><div><b>Convención anual 2026</b><p>Tres días de conferencias, premiación y cena de gala.</p></div></div>
+      <div class="pickers">
+        <button class="picker"><svg><use href="#i-cam"/></svg>Tomar foto</button>
+        <button class="picker"><svg><use href="#i-img"/></svg>Elegir de la galería</button>
+        <button class="picker desk"><svg><use href="#i-img"/></svg>Arrastra tus fotos aquí o búscalas en tu equipo</button>
+      </div>
+      <div class="counter"><span class="label">3 de 4 fotos</span><span class="pips"><i></i><i></i><i></i><i class="off"></i></span></div>
+
+      <div class="file">
+        <div class="ph"></div>
+        <div><input class="input" placeholder="Descripción (opcional)" value="Bienvenida en el lobby">
+          <div class="status ok"><svg class="ico"><use href="#i-ok"/></svg>Compartida</div></div>
+        <span></span>
+      </div>
+      <div class="file">
+        <div class="ph d"></div>
+        <div><input class="input" placeholder="Descripción (opcional)">
+          <div class="status up">Subiendo 62%<span class="pbar"><i style="width:62%"></i></span></div></div>
+        <button class="x" aria-label="Quitar"><svg class="ico" style="width:14px;height:14px"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="file">
+        <div class="ph c"></div>
+        <div><input class="input" placeholder="Descripción (opcional)">
+          <div class="status retry"><svg class="ico"><use href="#i-wifi"/></svg>Sin señal · se reintentará sola</div></div>
+        <button class="x" aria-label="Quitar"><svg class="ico" style="width:14px;height:14px"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="toast"><svg class="ico"><use href="#i-ok"/></svg>1 foto compartida · puedes seguir navegando</div>
+    </div>
+    <div class="up-foot">
+      <button class="btn btn-primario btn-block" onclick="go('album')">Listo, volver al álbum</button>
+      <div class="help">Las fotos siguen subiendo aunque salgas de esta pantalla.</div>
+    </div>
+  </section>
+
+  <!-- ===== 5. FOTO (desde el álbum o su QR) ===== -->
+  <section class="screen" id="foto">
+    <header class="app-header"><button class="back" onclick="go('album')">← Álbum</button><span class="logo-slot">LOGO UNO</span></header>
+    <div class="ph-detail">
+      <div class="img ph d"></div>
+      <div class="ph-info">
+        <div class="eyebrow" style="color:var(--amarillo)">Convención anual 2026</div>
+        <p>El equipo de ventas recibiendo el premio a la mejor región del año.</p>
+        <div class="meta">14 Nov 2026 · 10:42</div>
+        <div class="ph-actions">
+          <button class="btn btn-primario"><svg class="ico"><use href="#i-dl"/></svg>Descargar</button>
+          <button class="btn btn-contorno light"><svg class="ico"><use href="#i-qr"/></svg>QR</button>
+        </div>
+        <div class="qr-row"><div class="qr"></div><small>Cada foto tiene su propio QR. Escanéalo para abrirla y descargarla en otro teléfono.</small></div>
+      </div>
+    </div>
+    <div style="background:var(--noche);padding-bottom:8px">
+      <div class="gone"><svg class="ico" style="color:var(--amarillo)"><use href="#i-info"/></svg><div><b>Estado alterno: la foto ya no está disponible</b>Si la foto se eliminó o se ocultó, su enlace y su QR muestran este mensaje con un botón para ir al álbum.</div></div>
+    </div>
+  </section>
+
+  <!-- ===== 6. PRESENTACIÓN ===== -->
+  <section class="screen" id="ss">
+    <div class="ss">
+      <div class="ss-top"><span>Convención anual 2026</span><span>94 / 248</span><button class="icon-btn ghost" onclick="go('album')" aria-label="Cerrar"><svg class="ico"><use href="#i-x"/></svg></button></div>
+      <div class="ss-stage"><button class="arrow">‹</button><div class="ss-img ph"><span class="wm">MARCA DE AGUA · ISOTIPO</span></div><button class="arrow">›</button></div>
+      <div class="progress"><i></i></div>
+      <div class="ss-bottom">
+        <p>El equipo de ventas recibiendo el premio a la mejor región del año.</p>
+        <div class="ss-ctrl">
+          <button class="btn btn-contorno light"><svg class="ico"><use href="#i-pause"/></svg>Pausa</button>
+          <button class="btn btn-contorno light"><svg class="ico"><use href="#i-dl"/></svg>Descargar</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 8. ADMIN · FOTOS ===== -->
+  <section class="screen" id="adm">
+    <div class="adm">
+      <header class="app-header"><span class="logo-slot">LOGO UNO</span><span style="font-family:var(--f-cond);font-size:12px;letter-spacing:.12em;text-transform:uppercase">Admin</span></header>
+      <div class="adm-main">
+        <div class="adm-title">
+          <div><div class="eyebrow">Moderación · 248 fotos</div><div class="h1">Convención anual 2026</div></div>
+          <button class="btn btn-primario"><svg class="ico"><use href="#i-zip"/></svg>Descargar todo (ZIP)</button>
+        </div>
+        <div class="seg"><button class="on">Todas</button><button>Visibles</button><button>Ocultas · 3</button></div>
+        <div class="rows">
+          <div class="tbl-head"><span></span><span>Descripción</span><span>Subida</span><span></span></div>
+          <div class="row"><div class="ph"></div><div><div class="d">Bienvenida en el lobby principal</div><div class="m">Ana Torres · #047</div></div><div class="m">04 Dic · 10:42</div>
+            <div class="acts"><button class="btn btn-contorno"><svg class="ico"><use href="#i-eyeoff"/></svg>Ocultar</button><button class="btn btn-peligro"><svg class="ico"><use href="#i-del"/></svg>Eliminar</button></div></div>
+          <div class="row hidden-photo"><div class="ph d"></div><div><div class="d">Sin descripción <span class="chip-st">Oculta</span></div><div class="m">Luis Hernández · #012</div></div><div class="m">04 Dic · 10:40</div>
+            <div class="acts"><button class="btn btn-contorno"><svg class="ico"><use href="#i-eye"/></svg>Mostrar</button><button class="btn btn-peligro"><svg class="ico"><use href="#i-del"/></svg>Eliminar</button></div></div>
+          <div class="row"><div class="ph c"></div><div><div class="d">Panel de innovación</div><div class="m">María López · #031</div></div><div class="m">04 Dic · 10:38</div>
+            <div class="acts"><button class="btn btn-contorno"><svg class="ico"><use href="#i-eyeoff"/></svg>Ocultar</button><button class="btn btn-peligro"><svg class="ico"><use href="#i-del"/></svg>Eliminar</button></div></div>
+        </div>
+        <p class="help" style="margin-top:12px">El Operador ve esta misma pantalla sin "Eliminar" ni "Descargar todo".</p>
+      </div>
+    </div>
+  </section>
+
+</div>
+</div>
+
+<script>
+  function go(s){
+    document.querySelectorAll('#scr button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));
+    document.querySelectorAll('.screen').forEach(x=>x.classList.toggle('on',x.id===s));
+    window.scrollTo({top:0});
+  }
+  /* ===== Simulación de tiempo real (en la app real llega por SSE) ===== */
+  const grid=()=>document.getElementById('grid');
+  const CAPS=["Brindis de cierre","Equipo de logística","Foto en el escenario","Selfie grupal","Premiación regional",""];
+  const PH=["","d","c","b","e","f"];
+  let pending=0;
+  function photoEl(){
+    const b=document.createElement('button'); b.className='photo fresh'; b.onclick=()=>go('foto');
+    const cap=CAPS[Math.floor(Math.random()*CAPS.length)];
+    b.innerHTML=`<div class="ph ${PH[Math.floor(Math.random()*PH.length)]}" style="height:${140+Math.floor(Math.random()*90)}px"></div>`+(cap?`<span class="cap">${cap}</span>`:'');
+    setTimeout(()=>b.classList.remove('fresh'),2500); return b;
+  }
+  function rtNew(atTop){
+    if(atTop){ grid().prepend(photoEl()); }
+    else { pending++; document.getElementById('pillN').textContent=pending; document.getElementById('pill').classList.add('show'); }
+  }
+  function rtShowNew(){
+    for(let i=0;i<pending;i++) grid().prepend(photoEl());
+    pending=0; document.getElementById('pill').classList.remove('show');
+    document.getElementById('album').scrollIntoView({behavior:'smooth'});
+  }
+  function rtHide(){
+    const ps=[...grid().querySelectorAll('button.photo')]; const p=ps[Math.min(1,ps.length-1)]; if(!p) return;
+    p.classList.add('leaving'); setTimeout(()=>p.remove(),400);
+  }
+  function rtConn(){
+    const l=document.getElementById('live'); l.classList.add('off'); l.querySelector('span').textContent='Reconectando…';
+    setTimeout(()=>{ l.classList.remove('off'); l.querySelector('span').textContent='En vivo'; rtNew(true); },2500);
+  }
+
+  document.getElementById('scr').addEventListener('click',e=>{ const b=e.target.closest('[data-s]'); if(b) go(b.dataset.s); });
+  document.getElementById('dev').addEventListener('click',e=>{
+    const b=e.target.closest('[data-w]'); if(!b) return;
+    document.querySelectorAll('#dev button').forEach(x=>x.classList.toggle('on',x===b));
+    document.getElementById('device').dataset.w=b.dataset.w;
+  });
+</script>
+</body>
+</html>
