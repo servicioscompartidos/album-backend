@@ -90,6 +90,8 @@ jobs:
     timeout-minutes: 25
     env:
       PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
+      # Por la red interna album-prod-net (el runner está unido a ella):
+      # http://backend:3000/api/health/live. Desde un contenedor, la IP del servidor no responde.
       HEALTH_URL: ${{ vars.HEALTH_URL }}
       PORTAINER_TLS_INSECURE: ${{ vars.PORTAINER_TLS_INSECURE }}
       HEALTH_TIMEOUT_SECONDS: '900'

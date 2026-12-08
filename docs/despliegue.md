@@ -14,7 +14,7 @@ Hay un solo ambiente en el servidor: producción. Lo demás se prueba en local (
 | `<COMPOSE_FILE>` | `compose.deploy.yaml` | `compose.deploy.yaml` |
 | `<ENV_EXAMPLE>` | `.env.deploy.example` | `.env.deploy.example` |
 | `<SERVICIOS>` | `backend`, `migrator` | `frontend` |
-| `<HEALTH_URL>` | `http://<host>:<BACKEND_HOST_PORT>/api/health/live` | `http://<host>:10076/version.json` |
+| `<HEALTH_URL>` | `http://backend:3000/api/health/live` | `http://frontend:8080/version.json` |
 | `<RUNNER_LABEL>` | `portainer` | `portainer` |
 | `<ENVIRONMENT>` | `production` | `production` |
 | `<TIMEOUT_DEPLOY>` | 15 min | 15 min |
@@ -78,7 +78,7 @@ Los push que solo cambian `docs/**` o `*.md` no despliegan (`paths-ignore`). Los
 ### 2. Self-hosted runner
 Igual que en facturación electrónica: un stack de Portainer (**Web editor**, nombre `album-runner`) con un runner por repo, imagen `myoung34/github-runner`, label `portainer`. Los runners de facturación son de alcance *repo* y no toman los jobs de album: hacen falta estos dos.
 
-No se une a la red de la app: llega al webhook y a `HEALTH_URL` por la IP del servidor, así que se puede crear en cualquier orden.
+Se une a la red `album-prod-net`, como el runner de facturación a `facturacion-net`: desde un contenedor, el servidor no se alcanza a sí mismo por su IP, así que `HEALTH_URL` usa los nombres internos (`backend:3000`, `frontend:8080`). Por eso se crea **después** de `album-backend-prod`, que crea la red.
 
 ```yaml
 services:
@@ -93,6 +93,8 @@ services:
       ACCESS_TOKEN: ${GH_RUNNER_PAT}
       RUN_AS_ROOT: "false"
       RUNNER_WORKDIR: /tmp/runner/work
+    networks:
+      - album-prod-net
 
   github-runner-album-frontend:
     image: myoung34/github-runner:latest
@@ -105,10 +107,16 @@ services:
       ACCESS_TOKEN: ${GH_RUNNER_PAT}
       RUN_AS_ROOT: "false"
       RUNNER_WORKDIR: /tmp/runner/work
+    networks:
+      - album-prod-net
+
+networks:
+  album-prod-net:
+    external: true
 ```
 
 - Variable del stack `GH_RUNNER_PAT`: el mismo PAT de facturación sirve si alcanza a los repos de album (classic con scope `repo`, o fine-grained con permiso *Administration: Read and write* sobre `album-backend` y `album-frontend`, que es lo que usa la imagen para pedir el token de registro). Si es fine-grained y solo incluye los repos de facturación, agregarle los de album.
-- Desde el contenedor, `localhost` es el propio runner: `HEALTH_URL` y el webhook usan la IP o el nombre del servidor.
+- El webhook sí va por la IP del servidor (Portainer, puerto 9443). `HEALTH_URL` va por la red interna.
 - Verificación: logs de cada contenedor con `Listening for Jobs`, y en cada repo, Settings → Actions → Runners, el runner **Idle** con el label `portainer`.
 
 > El job `deploy` nunca corre en PRs: así el runner interno no ejecuta código sin revisar.
@@ -118,8 +126,8 @@ En **cada repo**:
 - Settings → Environments → **`production`**:
   - Secret `PORTAINER_WEBHOOK_URL` = URL del webhook del stack de ese repo.
   - Variable `HEALTH_URL`:
-    - `album-backend`: `http://<host>:<BACKEND_HOST_PORT>/api/health/live`.
-    - `album-frontend`: `http://<host>:10076/version.json`.
+    - `album-backend`: `http://backend:3000/api/health/live`.
+    - `album-frontend`: `http://frontend:8080/version.json` (el deploy verifica además `http://frontend:8080/api/health/live`, a través de nginx).
   - (Opcional) Variable `PORTAINER_TLS_INSECURE` = `false` solo si Portainer tiene certificado válido (por defecto se acepta el autofirmado).
   - (Opcional) *Required reviewers* para aprobar cada deploy a mano.
 - Settings → Branches → regla para `main`: exigir PR y los checks:
@@ -214,4 +222,4 @@ Las fotos viven en el volumen `uploads` y los datos en `pgdata`. **Borrar el sta
 - **Relojes sincronizados:** el deploy del frontend compara `builtAt` (reloj del host de Portainer) con el reloj del runner. Si son máquinas distintas, las dos tienen que tener NTP.
 - **HTTPS delante de nginx:** si se pone un proxy TLS adelante del contenedor del frontend, nginx hoy manda `X-Forwarded-Proto: http` y las cookies `Secure` del backend van a fallar. Cuando se defina la infraestructura de HTTPS hay que pasar el header del proxy externo (cambio de contrato entre backend y frontend).
 - **`APP_ENV` del frontend mal escrito** (por ejemplo `produccion`): el contenedor sale con error a propósito. Revisar los logs del stack.
-- **`localhost` desde el runner:** el runner corre en un contenedor, así que `localhost` es el propio contenedor. `HEALTH_URL` y el webhook tienen que usar la IP o el nombre del servidor.
+- **El runner no llega a `http://<ip-servidor>:<puerto>`:** desde un contenedor, el servidor no se alcanza a sí mismo por su IP (el deploy espera 15 min con "sin respuesta"). `HEALTH_URL` usa los nombres internos de la red `album-prod-net`, y el runner tiene que estar unido a esa red.
