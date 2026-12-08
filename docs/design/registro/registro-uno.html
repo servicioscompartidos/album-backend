@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Registro · UNO</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    /* ---- Animación de aparición ---- */
+    @keyframes bgIn   { from { opacity: 0; transform: scale(1.08); } to { opacity: 1; transform: scale(1); } }
+    @keyframes cardIn { from { opacity: 0; transform: translateY(40px) scale(.96); filter: blur(8px); }
+                        to   { opacity: 1; transform: none; filter: blur(0); } }
+    @keyframes itemIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+    @keyframes logoIn { 0% { opacity: 0; transform: scale(.4) rotate(-25deg); }
+                        70% { opacity: 1; transform: scale(1.08) rotate(4deg); }
+                        100% { opacity: 1; transform: none; } }
+    .anim-bg   { animation: bgIn 1.6s cubic-bezier(.22,1,.36,1) both; }
+    .anim-card { animation: cardIn .9s cubic-bezier(.22,1,.36,1) .35s both; }
+    .anim-logo { animation: logoIn .8s cubic-bezier(.34,1.56,.64,1) .7s both; }
+    .anim-item { animation: itemIn .6s cubic-bezier(.22,1,.36,1) both; animation-delay: calc(.85s + var(--i) * .12s); }
+    @media (prefers-reduced-motion: reduce) {
+      .anim-bg, .anim-card, .anim-logo, .anim-item { animation: none; }
+    }
+
+    #bg-fallback { background-size: cover; background-position: 25% center; }
+  </style>
+</head>
+<body class="bg-gray-900 overflow-hidden">
+
+<main class="relative w-screen h-screen">
+  <!-- Fondo: fotografía + animación de humo solo en las nubes -->
+  <div id="bg-fallback" class="absolute inset-0 anim-bg"></div>
+  <canvas id="sky" class="absolute inset-0 w-full h-full anim-bg"></canvas>
+  <!-- Oscurecido suave para legibilidad del formulario -->
+  <div class="absolute inset-0 bg-gradient-to-b from-slate-900/10 via-slate-900/20 to-slate-900/60 pointer-events-none"></div>
+
+  <div class="relative z-10 flex items-center justify-center w-full h-full p-4">
+    <!-- Formulario de registro (glassmorphism) -->
+    <div class="anim-card w-full max-w-sm p-8 space-y-6 bg-white/10 backdrop-blur-lg rounded-2xl border border-white/20 shadow-2xl">
+      <div class="text-center">
+        <div class="anim-logo mx-auto mb-4 w-20 h-20 rounded-2xl bg-white shadow-lg flex items-center justify-center overflow-hidden ring-4 ring-white/20">
+          <img src="/images/registro/logo-uno-icono.jpg" alt="Logo UNO" class="w-16 h-16 object-contain" />
+        </div>
+        <h2 class="anim-item text-3xl font-bold text-white" style="--i:0">Crear cuenta</h2>
+        <p class="anim-item mt-2 text-sm text-gray-200" style="--i:1">Regístrate para continuar</p>
+      </div>
+
+      <form id="registro" class="space-y-8" novalidate>
+        <!-- Número de identidad -->
+        <div class="relative z-0 anim-item" style="--i:2">
+          <input
+            type="text"
+            id="floating_dni"
+            inputmode="numeric"
+            autocomplete="off"
+            maxlength="15"
+            class="block py-2.5 px-0 w-full text-sm text-white tracking-wider bg-transparent border-0 border-b-2 border-gray-300 appearance-none focus:outline-none focus:ring-0 focus:border-blue-500 peer"
+            placeholder=" "
+            required
+          />
+          <label for="floating_dni"
+            class="absolute text-sm text-gray-200 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:left-0 peer-focus:text-blue-300 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">
+            <i data-lucide="id-card" class="inline-block mr-2 -mt-1 w-4 h-4"></i>Número de identidad
+          </label>
+          <p id="err_dni" class="hidden mt-1 text-xs text-red-300">Ingresa los 13 dígitos (0000-0000-00000).</p>
+        </div>
+
+        <!-- Nombre completo -->
+        <div class="relative z-0 anim-item" style="--i:3">
+          <input
+            type="text"
+            id="floating_name"
+            autocomplete="name"
+            class="block py-2.5 px-0 w-full text-sm text-white bg-transparent border-0 border-b-2 border-gray-300 appearance-none focus:outline-none focus:ring-0 focus:border-blue-500 peer"
+            placeholder=" "
+            required
+          />
+          <label for="floating_name"
+            class="absolute text-sm text-gray-200 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:left-0 peer-focus:text-blue-300 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">
+            <i data-lucide="user" class="inline-block mr-2 -mt-1 w-4 h-4"></i>Nombre completo
+          </label>
+          <p id="err_name" class="hidden mt-1 text-xs text-red-300">Ingresa tu nombre y apellido.</p>
+        </div>
+
+        <button type="submit" style="--i:4"
+          class="anim-item group w-full flex items-center justify-center py-3 px-4 bg-blue-700 hover:bg-blue-800 rounded-lg text-white font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-900 focus:ring-blue-500 transition-all duration-300">
+          Registrarse
+          <i data-lucide="arrow-right" class="ml-2 h-5 w-5 transform group-hover:translate-x-1 transition-transform"></i>
+        </button>
+
+        <p id="ok" class="hidden text-center text-sm text-emerald-300">
+          <i data-lucide="circle-check" class="inline-block mr-1 -mt-1 w-4 h-4"></i>Registro enviado correctamente.
+        </p>
+      </form>
+
+      <p class="anim-item text-center text-xs text-gray-300" style="--i:5">
+        ¿Ya tienes una cuenta? <a href="#" class="font-semibold text-blue-300 hover:text-blue-200 transition">Inicia sesión</a>
+      </p>
+    </div>
+  </div>
+</main>
+
+<script>
+  lucide.createIcons();
+
+  const BG_SRC = "/images/registro/hero-estacion.jpg";
+  document.getElementById('bg-fallback').style.backgroundImage = `url("${BG_SRC}")`;
+
+  /* ---------- Formulario ---------- */
+  const dni = document.getElementById('floating_dni');
+  const nombre = document.getElementById('floating_name');
+
+  // Máscara 0000-0000-00000
+  dni.addEventListener('input', () => {
+    const d = dni.value.replace(/\D/g, '').slice(0, 13);
+    let out = d.slice(0, 4);
+    if (d.length > 4) out += '-' + d.slice(4, 8);
+    if (d.length > 8) out += '-' + d.slice(8);
+    dni.value = out;
+  });
+  // Solo letras y espacios en el nombre
+  nombre.addEventListener('input', () => {
+    nombre.value = nombre.value.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s]/g, '');
+  });
+
+  document.getElementById('registro').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const dniOk = /^\d{4}-\d{4}-\d{5}$/.test(dni.value);
+    const nameOk = nombre.value.trim().split(/\s+/).filter(Boolean).length >= 2;
+    document.getElementById('err_dni').classList.toggle('hidden', dniOk);
+    document.getElementById('err_name').classList.toggle('hidden', nameOk);
+    document.getElementById('ok').classList.toggle('hidden', !(dniOk && nameOk));
+    if (dniOk && nameOk) {
+      console.log({ identidad: dni.value.replace(/-/g, ''), nombre: nombre.value.trim() });
+    }
+  });
+
+  /* ---------- Fondo WebGL: humo animado solo en el cielo ---------- */
+  (function () {
+    const canvas = document.getElementById('sky');
+    const gl = canvas.getContext('webgl');
+    if (!gl) { canvas.remove(); return; } // queda la foto estática
+
+    const vs = `
+      attribute vec2 a_position;
+      void main() { gl_Position = vec4(a_position, 0.0, 1.0); }`;
+
+    const fs = `
+      precision mediump float;
+      uniform sampler2D u_img;
+      uniform sampler2D u_mask;
+      uniform vec2  u_res;
+      uniform vec2  u_imgRes;
+      uniform float u_time;
+      uniform vec2  u_mouse;   // 0..1, origen arriba-izquierda
+
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0, a = 0.5;
+        for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.02; a *= 0.5; }
+        return v;
+      }
+
+      void main() {
+        // object-fit: cover -> coordenadas de la imagen (0,0 arriba-izquierda)
+        vec2 frag = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
+        float scale = max(u_res.x / u_imgRes.x, u_res.y / u_imgRes.y);
+        // recorte alineado al 25% horizontal para conservar el cielo de la izquierda
+        vec2 align = vec2(0.25, 0.5);
+        vec2 uv = (frag - align * (u_res - u_imgRes * scale)) / (u_imgRes * scale);
+
+        float m = texture2D(u_mask, uv).r;          // 1 = cielo/nubes, 0 = gasolinera
+        float t = u_time;
+
+        // --- Distorsión ondulante (la del componente original) aplicada a las nubes
+        vec2 c = (uv - 0.5) * 2.0;
+        vec2 ripple = 2.0 * u_mouse - 1.0;
+        vec2 d = c;
+        for (float i = 1.0; i < 6.0; i++) {
+          d.x += 0.5 / i * cos(i * 2.0 * d.y + t * 0.25 + ripple.x * 1.2);
+          d.y += 0.5 / i * cos(i * 2.0 * d.x + t * 0.25 + ripple.y * 1.2);
+        }
+        vec2 flow = vec2(fbm(uv * 4.0 + vec2(t * 0.04, 0.0)),
+                         fbm(uv * 4.0 + vec2(5.2, t * 0.03))) - 0.5;
+        vec2 warp = (flow * 0.025 + (d - c) * 0.004) * m;
+
+        vec3 base = texture2D(u_img, uv + warp).rgb;
+
+        // --- Capa de humo/nubes que deriva con el viento
+        vec2 q = uv * vec2(3.0, 5.0) + vec2(t * 0.035, 0.0);
+        float w = fbm(q + fbm(q + vec2(t * 0.02, -t * 0.01)) * 1.5);
+        float smoke = smoothstep(0.45, 0.85, w);
+        float glow = smoothstep(0.9, 0.2, abs(sin(d.x + d.y + t * 0.3)));
+
+        // Las nubes ya claras de la foto se iluminan más
+        float lum = dot(base, vec3(0.299, 0.587, 0.114));
+        vec3 tint = vec3(0.80, 0.86, 1.0);
+        vec3 col = base;
+        col += tint * smoke * (0.22 + lum * 0.35) * m;
+        col += vec3(0.30, 0.45, 0.95) * glow * 0.06 * m;
+
+        gl_FragColor = vec4(col, 1.0);
+      }`;
+
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(s)); return null; }
+      return s;
+    };
+    const prog = gl.createProgram();
+    const v = compile(gl.VERTEX_SHADER, vs), f = compile(gl.FRAGMENT_SHADER, fs);
+    if (!v || !f) { canvas.remove(); return; }
+    gl.attachShader(prog, v); gl.attachShader(prog, f); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(prog)); canvas.remove(); return; }
+    gl.useProgram(prog);
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'a_position');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    const U = n => gl.getUniformLocation(prog, n);
+    const uRes = U('u_res'), uImgRes = U('u_imgRes'), uTime = U('u_time'), uMouse = U('u_mouse');
+
+    const makeTex = (unit, source) => {
+      const tex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    };
+
+    // Máscara del cielo dibujada sobre la foto (coordenadas en px de la imagen 1920x804)
+    const buildMask = (w, h) => {
+      const mc = document.createElement('canvas');
+      mc.width = w; mc.height = h;
+      const ctx = mc.getContext('2d');
+      const sx = w / 1920, sy = h / 804;
+      const zonas = [
+        // cielo a la izquierda, sobre el techo y los árboles
+        [[0,0],[840,0],[600,95],[380,185],[290,215],[220,205],[140,195],[60,170],[0,160]],
+        // cielo arriba a la derecha, junto a la esquina del techo
+        [[1760,0],[1920,0],[1920,110],[1870,118],[1820,75]]
+      ];
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+      ctx.filter = `blur(${Math.round(18 * sx)}px)`;
+      ctx.fillStyle = '#fff';
+      zonas.forEach(pts => {
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => i ? ctx.lineTo(x * sx, y * sy) : ctx.moveTo(x * sx, y * sy));
+        ctx.closePath(); ctx.fill();
+      });
+      return mc;
+    };
+
+    const img = new Image();
+    img.onload = () => {
+      makeTex(0, img);
+      makeTex(1, buildMask(img.naturalWidth, img.naturalHeight));
+      gl.uniform1i(U('u_img'), 0);
+      gl.uniform1i(U('u_mask'), 1);
+      gl.uniform2f(uImgRes, img.naturalWidth, img.naturalHeight);
+      requestAnimationFrame(render);
+    };
+    img.src = BG_SRC;
+
+    // Ratón suavizado (en toda la ventana, para que funcione aunque el form esté encima)
+    const target = { x: 0.5, y: 0.5 }, mouse = { x: 0.5, y: 0.5 };
+    window.addEventListener('mousemove', e => {
+      target.x = e.clientX / innerWidth; target.y = e.clientY / innerHeight;
+    });
+    window.addEventListener('mouseleave', () => { target.x = 0.5; target.y = 0.5; });
+
+    const start = performance.now();
+    function render() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      gl.viewport(0, 0, w, h);
+
+      mouse.x += (target.x - mouse.x) * 0.05;
+      mouse.y += (target.y - mouse.y) * 0.05;
+
+      gl.uniform2f(uRes, w, h);
+      gl.uniform1f(uTime, (performance.now() - start) / 1000);
+      gl.uniform2f(uMouse, mouse.x, mouse.y);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      requestAnimationFrame(render);
+    }
+  })();
+</script>
+</body>
+</html>
