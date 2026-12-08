@@ -1,9 +1,20 @@
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { closeDb } from './db/client.js';
+import { ensureInitialAdmin } from './modules/core/index.js';
 import { logger } from './shared/logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
+
+// Antes de escuchar: si no hay ningún admin, crea el inicial con ADMIN_INITIAL_*. Si falla, el proceso sale con 1
+// (Docker lo reinicia; en el deploy, el migrator ya creó la tabla antes de arrancar el backend).
+try {
+    await ensureInitialAdmin();
+} catch (error) {
+    logger.fatal({ err: error }, 'No se pudo preparar el admin inicial');
+    await closeDb().catch(() => undefined);
+    process.exit(1);
+}
 
 const app = createApp();
 

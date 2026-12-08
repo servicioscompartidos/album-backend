@@ -1,8 +1,9 @@
+import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
-import { coreRouter } from './modules/core/index.js';
+import { createCoreRouter } from './modules/core/index.js';
 import { photosRouter } from './modules/photos/index.js';
 import { rafflesRouter } from './modules/raffles/index.js';
 import { errorHandler } from './shared/http/error-handler.js';
@@ -26,9 +27,11 @@ export function createApp(options: CreateAppOptions = {}): Express {
     app.use(helmet());
     app.use(cors({ origin: env.CORS_ORIGINS, credentials: true }));
     app.use(express.json({ limit: '1mb' }));
+    // Sin secreto: la cookie de sesión del Admin trae su propia firma (src/modules/core/session.ts).
+    app.use(cookieParser());
 
     const api = express.Router();
-    api.use(coreRouter);
+    api.use(createCoreRouter());
     api.use(photosRouter);
     api.use(rafflesRouter);
     for (const router of options.extraRouters ?? []) {

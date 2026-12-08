@@ -202,3 +202,271 @@ Ningún otro valor es válido: el backend no arranca con otro (`APP_ENV: Tiene q
 ### Mismo origen
 
 En pruebas y producción el navegador habla solo con el nginx del frontend (`/api` es relativo), así que no hay CORS ni cookies entre sitios. Igual, el backend exige `CORS_ORIGINS` (la URL pública del frontend de ese ambiente) y `PUBLIC_BASE_URL` (la misma URL: a donde apuntan los QR).
+
+---
+
+## Fase 3: autenticación
+
+Pantalla: **`/admin/login`** (login del Admin), más la protección de todo `/admin/*` y `/sorteo/*`, "Cerrar sesión" y el modal "Sesión expirada". Módulo: `core` (`src/modules/core/auth-routes.ts`).
+
+Hay un solo rol de gestión: **Admin**. No hay roles ni permisos por pantalla: con sesión de Admin se puede todo lo de gestión.
+
+### La sesión: cookie `album_admin`
+
+El frontend **nunca ve ni manda el token**: lo pone y lo lee el navegador. Para saber si hay sesión, pregunta `GET /api/auth/me`. Axios tiene que ir con `withCredentials: true` (mismo origen: proxy de Vite en desarrollo, nginx en producción).
+
+| Atributo | Valor |
+|---|---|
+| Nombre | `album_admin` |
+| Valor | `base64url(JSON{ sub, username, exp })` + `.` + firma HMAC-SHA256 con `SESSION_SECRET` (base64url). Es opaco para el frontend. |
+| `HttpOnly` | Sí (JavaScript no la puede leer). |
+| `SameSite` | `Lax` |
+| `Path` | `/api` |
+| `Max-Age` | `43200` (**12 horas**). El vencimiento también va firmado dentro del valor (`exp`): el servidor no confía solo en el `Max-Age`. |
+| `Secure` | **Solo si el request llegó por HTTPS** (`req.secure`: con `TRUST_PROXY=1`, cuando nginx manda `X-Forwarded-Proto: https`). Hoy producción es HTTP, así que la cookie sale **sin** `Secure`; cuando haya HTTPS se vuelve `Secure` sola. |
+
+- La sesión **no se renueva**: dura 12 horas desde el login. Al vencer, cualquier ruta de gestión responde `401` `Sesión expirada` y hay que volver a entrar.
+- No hay tabla de sesiones: "Cerrar sesión" borra la cookie del navegador, pero una cookie ya emitida no se puede revocar desde el servidor (para invalidarlas todas se cambia `SESSION_SECRET`).
+
+Esquemas zod (copiados textual de `src/modules/core/validators.ts`):
+
+```ts
+import { z } from 'zod';
+
+/**
+ * Usuario del Admin, normalizado como se guarda en `admin_users.username`:
+ * sin espacios en los extremos y en minúsculas (" Admin " entra como "admin").
+ */
+export const usernameSchema = z
+    .string({ message: 'Escribí tu usuario' })
+    .trim()
+    .toLowerCase()
+    .min(1, { message: 'Escribí tu usuario' });
+
+/** Body de POST /api/auth/login */
+export const loginBodySchema = z.object(
+    {
+        username: usernameSchema,
+        // La contraseña no se recorta ni se normaliza: se compara tal cual.
+        password: z.string({ message: 'Escribí tu contraseña' }).min(1, { message: 'Escribí tu contraseña' })
+    },
+    { message: 'Enviá el usuario y la contraseña' }
+);
+export type LoginBody = z.infer<typeof loginBodySchema>;
+
+/** El Admin con sesión. */
+export const sessionAdminSchema = z.object({
+    id: z.uuid(),
+    username: z.string()
+});
+export type SessionAdmin = z.infer<typeof sessionAdminSchema>;
+
+/** `data` de POST /api/auth/login y de GET /api/auth/me */
+export const authSessionDataSchema = z.object({
+    admin: sessionAdminSchema,
+    /** Cuándo vence la sesión (ISO 8601 en UTC): 12 horas después del login. */
+    expiresAt: z.iso.datetime()
+});
+export type AuthSessionData = z.infer<typeof authSessionDataSchema>;
+```
+
+### `POST /api/auth/login`
+
+- **Acceso:** público.
+- **Qué hace:** verifica usuario y contraseña. Si son correctos, pone la cookie `album_admin`, actualiza el último acceso del Admin y devuelve el Admin y el vencimiento de la sesión. Si ya había una sesión, la reemplaza.
+- **Body:** `loginBodySchema`. El `username` se normaliza (`trim` + minúsculas) antes de buscarlo: `" ADMIN "` entra igual que `"admin"`. La contraseña se compara tal cual.
+- **Éxito:** `200`, `data: AuthSessionData`, con el header `Set-Cookie`.
+
+```http
+HTTP/1.1 200 OK
+x-request-id: 4f3c2a1e-9b7d-4c1a-8e2f-0a1b2c3d4e5f
+Set-Cookie: album_admin=eyJzdWIiOi...Q.Zk3x...; Max-Age=43200; Path=/api; Expires=Tue, 08 Dec 2026 22:30:00 GMT; HttpOnly; SameSite=Lax
+```
+```json
+{
+  "statusCode": 200,
+  "title": "Sesión iniciada",
+  "message": "Ingresaste correctamente.",
+  "success": true,
+  "data": {
+    "admin": { "id": "0b8f6a52-3c1e-4d7a-9f2b-6e5d4c3b2a10", "username": "admin" },
+    "expiresAt": "2026-12-08T22:30:00.000Z"
+  }
+}
+```
+
+- **Errores:**
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Falta el usuario o la contraseña, vienen vacíos (el usuario, después del `trim`) o no son texto. | `[{ path, message }]` con `path` = `"username"` y/o `"password"`. Si el body no es un objeto (o no hay body): un solo elemento con `path: ""`. |
+| 401 | `Credenciales incorrectas` | `El usuario o la contraseña no son correctos.` | El usuario no existe **o** la contraseña no coincide. Es el mismo error para los dos casos (y tarda lo mismo): no revela si el usuario existe. | `null` |
+| 429 | `Demasiados intentos` | `Esperá un minuto y volvé a probar.` | Se pasó el límite de intentos fallidos (ver abajo). | `null` |
+
+  Más los comunes (400 `Solicitud inválida` por JSON roto, 413, 500).
+
+- **Límite de intentos:** **5 intentos fallidos por minuto por IP** (la IP es `req.ip`, que detrás de nginx sale de `X-Forwarded-For`). Cuenta como fallido cualquier respuesta `4xx` (401 y también 400); un login correcto **no cuenta**. Ventana fija de 60 s desde el primer intento contado: el 6.º intento dentro de la ventana (aunque traiga la clave correcta) responde `429` hasta que la ventana termina. La respuesta `429` trae el header `Retry-After` (segundos que faltan). El contador vive en la memoria del proceso: se reinicia si se reinicia el backend.
+
+Ejemplo de `400` (los dos campos vacíos):
+
+```json
+{
+  "message": "Revisa los campos marcados.",
+  "data": [
+    { "path": "username", "message": "Escribí tu usuario" },
+    { "path": "password", "message": "Escribí tu contraseña" }
+  ],
+  "title": "Datos inválidos",
+  "success": false,
+  "statusCode": 400
+}
+```
+
+Ejemplo de `400` sin body:
+
+```json
+{
+  "message": "Revisa los campos marcados.",
+  "data": [{ "path": "", "message": "Enviá el usuario y la contraseña" }],
+  "title": "Datos inválidos",
+  "success": false,
+  "statusCode": 400
+}
+```
+
+Ejemplo de `401`:
+
+```json
+{
+  "message": "El usuario o la contraseña no son correctos.",
+  "data": null,
+  "title": "Credenciales incorrectas",
+  "success": false,
+  "statusCode": 401
+}
+```
+
+Ejemplo de `429`:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 42
+```
+```json
+{
+  "message": "Esperá un minuto y volvé a probar.",
+  "data": null,
+  "title": "Demasiados intentos",
+  "success": false,
+  "statusCode": 429
+}
+```
+
+- **Tiempo real:** no emite eventos.
+
+### `POST /api/auth/logout`
+
+- **Acceso:** público (funciona con o sin sesión).
+- **Qué hace:** borra la cookie: la devuelve vacía con los mismos atributos y `Max-Age=0`. Responde `200` **siempre**, haya sesión o no (también con una cookie vencida o inválida).
+- **Body:** ninguno.
+- **Éxito:** `200`, `data: null`.
+
+```http
+HTTP/1.1 200 OK
+Set-Cookie: album_admin=; Max-Age=0; Path=/api; Expires=Tue, 08 Dec 2026 10:30:00 GMT; HttpOnly; SameSite=Lax
+```
+```json
+{
+  "statusCode": 200,
+  "title": "Sesión cerrada",
+  "message": "Cerraste sesión.",
+  "success": true,
+  "data": null
+}
+```
+
+- **Errores:** solo los comunes (en la práctica, ninguno).
+- **Tiempo real:** no emite eventos.
+
+### `GET /api/auth/me`
+
+- **Acceso:** Admin (cookie `album_admin`).
+- **Qué hace:** dice si hay sesión y de quién. Verifica la firma y el vencimiento de la cookie **y además que el Admin siga existiendo** en la base. Es el endpoint que usa el frontend al cargar (guards de `/admin/*` y `/sorteo/*`, y `/admin/login` para saltarse el formulario si ya hay sesión). No renueva la sesión.
+- **Params / query / body:** ninguno.
+- **Éxito:** `200`, `data: AuthSessionData` (el `expiresAt` es el de la cookie, el mismo que devolvió el login).
+
+```json
+{
+  "statusCode": 200,
+  "title": "Sesión activa",
+  "message": "Tenés una sesión iniciada.",
+  "success": true,
+  "data": {
+    "admin": { "id": "0b8f6a52-3c1e-4d7a-9f2b-6e5d4c3b2a10", "username": "admin" },
+    "expiresAt": "2026-12-08T22:30:00.000Z"
+  }
+}
+```
+
+- **Errores:**
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 401 | `Sesión no iniciada` | `Iniciá sesión para continuar.` | No hay cookie, la firma no es válida, el valor está roto, la sesión venció o el Admin ya no existe. | `null` |
+
+```json
+{
+  "message": "Iniciá sesión para continuar.",
+  "data": null,
+  "title": "Sesión no iniciada",
+  "success": false,
+  "statusCode": 401
+}
+```
+
+  El frontend no muestra el modal "Sesión expirada" por este 401: es la forma normal de saber que no hay sesión.
+
+- **Tiempo real:** no emite eventos.
+
+### Rutas de gestión: `requireAdmin`
+
+Todas las rutas de gestión de las fases siguientes (lo que usan `/admin/*` y `/sorteo/*`) pasan por el middleware `requireAdmin` (exportado por `src/modules/core/index.ts`; es la única forma en que los otros módulos lo usan). En el contrato de cada endpoint de gestión dice **"Acceso: Admin (cookie `album_admin`, `requireAdmin`)"** y vale esto:
+
+- Verifica solo la cookie (firma y vencimiento), **sin consultar la base** en cada request. Si es válida, el handler recibe el Admin en `req.admin = { id, username }`.
+- Si no hay cookie, la firma no es válida, el valor está roto o la sesión venció: **`401`**, sin llegar al handler:
+
+```json
+{
+  "message": "Tu sesión terminó. Iniciá sesión nuevamente.",
+  "data": null,
+  "title": "Sesión expirada",
+  "success": false,
+  "statusCode": 401
+}
+```
+
+- El frontend, ante un `401` de cualquier endpoint de gestión (todos salvo `/auth/login` y `/auth/me`), abre el modal "Sesión expirada" con ese `title` y `message`.
+- Un Admin borrado de la base con una cookie todavía vigente sigue pasando `requireAdmin` hasta que la cookie vence (pero `GET /api/auth/me` ya le responde `401`). En esta fase no hay gestión de admins, así que en la práctica no pasa.
+
+### Datos de prueba
+
+- Al arrancar, si la tabla `admin_users` está vacía, el backend crea el **admin inicial** con `ADMIN_INITIAL_USERNAME` y `ADMIN_INITIAL_PASSWORD` del `.env` (el usuario se guarda normalizado). Si ya hay un admin, no hace nada (no cambia su clave).
+- En desarrollo, el admin de prueba es el del `.env` del backend (ver el README del backend). En modo mocks (MSW), los ejemplos de este contrato usan `admin` / `clave-de-ejemplo` como login válido.
+
+**Probar a mano** (backend en `localhost:3000`; `-c`/`-b` guardan y mandan la cookie):
+
+```bash
+# Login correcto: 200 y Set-Cookie
+curl -i -c cookies.txt -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"<ADMIN_INITIAL_PASSWORD>"}' http://localhost:3000/api/auth/login
+# Login incorrecto: 401
+curl -i -H 'content-type: application/json' -d '{"username":"admin","password":"mala"}' http://localhost:3000/api/auth/login
+# Body inválido: 400 con path
+curl -i -H 'content-type: application/json' -d '{"username":"  ","password":""}' http://localhost:3000/api/auth/login
+# Con sesión: 200
+curl -i -b cookies.txt http://localhost:3000/api/auth/me
+# Sin sesión: 401
+curl -i http://localhost:3000/api/auth/me
+# Logout: 200 y Set-Cookie con Max-Age=0
+curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:3000/api/auth/logout
+```

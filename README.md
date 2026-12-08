@@ -51,22 +51,36 @@ docker compose down -v     # detener y borrar los datos (la próxima vez se recr
 
 Copiá `.env.example` a `.env`: cada variable está comentada. Se validan con zod al arrancar (`src/config/env.ts`); si alguna falta o es inválida, el proceso corta con un mensaje que nombra las variables con problemas. El `.env` no se commitea.
 
-| Variable                                            | Descripción                                                                                                  |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `NODE_ENV`                                          | `development`, `test` o `production` (por defecto `development`).                                            |
-| `APP_ENV`                                           | Ambiente: `local`, `pruebas` o `prod` (por defecto `local`). Va en cada línea de log y en `GET /api/health`. |
-| `PORT`                                              | Puerto HTTP (por defecto 3000).                                                                              |
-| `LOG_LEVEL`                                         | `fatal`, `error`, `warn`, `info`, `debug`, `trace` o `silent` (por defecto `info`).                          |
-| `DATABASE_URL`                                      | URL de PostgreSQL (`postgres://...`). **Obligatoria.**                                                       |
-| `CORS_ORIGINS`                                      | Orígenes permitidos por CORS, separados por comas (con credenciales).                                        |
-| `TRUST_PROXY`                                       | `trust proxy` de Express: `true`, `false`, número de saltos o lista de IP/subredes (por defecto `false`).    |
-| `PUBLIC_BASE_URL`                                   | URL pública del frontend del ambiente (destino de los QR). **Obligatoria.**                                  |
-| `UPLOADS_DIR`                                       | Carpeta de las fotos subidas. **Obligatoria.**                                                               |
-| `SESSION_SECRET`                                    | Secreto de la sesión, mínimo 32 caracteres. **Obligatoria.**                                                 |
-| `ADMIN_INITIAL_USERNAME` / `ADMIN_INITIAL_PASSWORD` | Admin inicial (mínimo 3 y 8 caracteres). **Obligatorias.**                                                   |
-| `MAX_PHOTOS_PER_UPLOAD`                             | Máximo de fotos por subida (entero, por defecto 4).                                                          |
+| Variable                                            | Descripción                                                                                                                  |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                                          | `development`, `test` o `production` (por defecto `development`).                                                            |
+| `APP_ENV`                                           | Ambiente: `local`, `pruebas` o `prod` (por defecto `local`). Va en cada línea de log y en `GET /api/health`.                 |
+| `PORT`                                              | Puerto HTTP (por defecto 3000).                                                                                              |
+| `LOG_LEVEL`                                         | `fatal`, `error`, `warn`, `info`, `debug`, `trace` o `silent` (por defecto `info`).                                          |
+| `DATABASE_URL`                                      | URL de PostgreSQL (`postgres://...`). **Obligatoria.**                                                                       |
+| `CORS_ORIGINS`                                      | Orígenes permitidos por CORS, separados por comas (con credenciales).                                                        |
+| `TRUST_PROXY`                                       | `trust proxy` de Express: `true`, `false`, número de saltos o lista de IP/subredes (por defecto `false`).                    |
+| `PUBLIC_BASE_URL`                                   | URL pública del frontend del ambiente (destino de los QR). **Obligatoria.**                                                  |
+| `UPLOADS_DIR`                                       | Carpeta de las fotos subidas. **Obligatoria.**                                                                               |
+| `SESSION_SECRET`                                    | Secreto que firma la cookie de sesión del Admin, mínimo 32 caracteres. Cambiarlo cierra todas las sesiones. **Obligatoria.** |
+| `ADMIN_INITIAL_USERNAME` / `ADMIN_INITIAL_PASSWORD` | Admin inicial (mínimo 3 y 8 caracteres). Se crea al arrancar **solo si no hay ningún admin** (ver abajo). **Obligatorias.**  |
+| `MAX_PHOTOS_PER_UPLOAD`                             | Máximo de fotos por subida (entero, por defecto 4).                                                                          |
 
 Las pruebas usan `.env.test` (valores de prueba, sin secretos reales), que apunta a la base `album_test`.
+
+### Admin inicial y login en local
+
+Al arrancar (`pnpm dev`, `pnpm start` o el contenedor), antes de escuchar, el servidor revisa la tabla `admin_users`: si **no hay ningún admin**, crea uno con `ADMIN_INITIAL_USERNAME` y `ADMIN_INITIAL_PASSWORD` (el usuario se guarda en minúsculas y sin espacios en los extremos; la clave, con hash argon2id) y lo avisa en el log (`Admin inicial creado`, sin la clave). Si ya hay alguno, no hace nada: cambiar las variables después **no** cambia la clave de un admin existente. Si la tabla no existe (faltan las migraciones) o la base no responde, el proceso sale con código 1.
+
+Para entrar en local, con la base migrada (`pnpm db:migrate`) y `pnpm dev` corriendo:
+
+```bash
+# usuario y clave: los de ADMIN_INITIAL_USERNAME / ADMIN_INITIAL_PASSWORD de tu .env
+curl -i -c cookies.txt -H 'content-type: application/json'   -d '{"username":"admin","password":"<tu ADMIN_INITIAL_PASSWORD>"}' http://localhost:3000/api/auth/login
+curl -b cookies.txt http://localhost:3000/api/auth/me
+```
+
+Desde el navegador se entra por el frontend (`/admin/login`). La sesión es una cookie `album_admin` firmada de 12 horas (`HttpOnly`, `SameSite=Lax`, `Path=/api`, `Secure` solo detrás de HTTPS). Para volver a crear el admin inicial con otra clave: `docker exec album-backend-postgres psql -U album -d album_dev -c "delete from admin_users"` y reiniciá el servidor. Detalle de los endpoints en [`docs/api/contratos.md`](docs/api/contratos.md) ("Fase 3: autenticación").
 
 ### Migraciones
 
@@ -110,21 +124,22 @@ El contrato con el nginx del frontend está en `docs/api/contratos.md` ("Fase 2:
 ```
 src/
   app.ts                 createApp(): arma la app sin listen (se testea con supertest)
-  server.ts              listen + apagado ordenado (SIGTERM/SIGINT: cierra HTTP y el pool de PostgreSQL)
+  server.ts              admin inicial + listen + apagado ordenado (SIGTERM/SIGINT: cierra HTTP y el pool de PostgreSQL)
   config/env.ts          variables de entorno validadas con zod (el único lugar que lee process.env)
   db/client.ts           pool de pg + instancia de Drizzle
   db/schema.ts           reexporta los esquemas de todos los módulos (lo usa drizzle-kit)
   db/migrate.ts          aplica las migraciones por programa
   shared/logger.ts       pino + pino-http
   shared/http/           ApiResponse/ApiError, atajos de errores, requestId, 404, errorHandler, validate, send
-  modules/core/          healthcheck (y luego usuarios, autenticación, contactos, QR, tiempo real)
+  modules/core/          healthcheck, Admin (admin_users, argon2id), sesión por cookie firmada, /api/auth/*, requireAdmin
+                         (y luego contactos, QR, tiempo real)
   modules/photos/        router vacío (se llena en otras features)
   modules/raffles/       router vacío
 drizzle/                 migraciones generadas
 tests/                   pruebas (vitest + supertest)
 ```
 
-Cada módulo sigue la convención `routes.ts` (HTTP), `service.ts` (reglas de negocio), `repository.ts` (acceso a datos con Drizzle), `schema.ts` (tablas de Drizzle) y `validators.ts` (esquemas zod). Todos los routers se montan bajo `/api`. Un módulo no importa nada de otro módulo, salvo de `core`.
+Cada módulo sigue la convención `routes.ts` (HTTP), `service.ts` (reglas de negocio), `repository.ts` (acceso a datos con Drizzle), `schema.ts` (tablas de Drizzle) y `validators.ts` (esquemas zod). Todos los routers se montan bajo `/api`. Un módulo no importa nada de otro módulo, salvo de `core`, y de `core` solo lo que exporta `src/modules/core/index.ts` (por ejemplo, `requireAdmin` para proteger las rutas de gestión: deja el admin en `req.admin`).
 
 ## Formato de respuesta
 
