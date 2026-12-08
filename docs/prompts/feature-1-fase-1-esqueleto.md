@@ -7,7 +7,7 @@ Crear el esqueleto del backend `album-backend`: un proyecto TypeScript + Express
 - Es la **fase 1 de 5** de la feature "Base del proyecto y Core". Cada fase incluye backend y frontend:
   1. Esqueleto (esta fase).
   2. Despliegue: ambientes de pruebas y producción.
-  3. Autenticación: Admin y Operador (pantalla `/admin/login`).
+  3. Autenticación del Admin (pantalla `/admin/login`). No hay rol Operador.
   4. Contactos (pantalla `/admin/contactos`).
   5. Importación de contactos.
 - El frontend se arma en paralelo con su propia especificación (`docs/prompts/feature-1-fase-1-esqueleto-frontend.md`).

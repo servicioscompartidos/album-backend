@@ -399,14 +399,14 @@
     <div class="summary" id="cSummary"></div>
     <form class="add-form" id="addForm" novalidate>
       <div class="f"><label for="aName">Nombre</label><input class="inp" id="aName" placeholder="Nombre y apellido" style="width:240px"><span class="msg" id="aNameMsg"></span></div>
-      <div class="f"><label for="aMail">Correo</label><input class="inp" id="aMail" placeholder="nombre@empresa.com" style="width:280px"><span class="msg" id="aMailMsg"></span></div>
+      <div class="f"><label for="aMail">Identidad</label><input class="inp" id="aMail" placeholder="0000-0000-00000" inputmode="numeric" maxlength="15" style="width:200px"><span class="msg" id="aMailMsg"></span></div>
       <button class="btn btn-primario btn-chico" type="submit">＋ Agregar contacto</button>
     </form>
     <div class="c-tools">
       <div class="seg" id="cSeg"><button data-f="all" class="on">Todos</button><button data-f="on">Activos</button><button data-f="off">Desactivados</button></div>
-      <input class="inp search" id="cSearch" placeholder="Buscar por nombre, correo o número">
+      <input class="inp search" id="cSearch" placeholder="Buscar por nombre, identidad o número">
     </div>
-    <table class="ct"><thead><tr><th>#</th><th>Nombre</th><th>Correo</th><th>Estado</th><th>Motivo</th><th></th></tr></thead><tbody id="cBody"></tbody></table>
+    <table class="ct"><thead><tr><th>#</th><th>Nombre</th><th>Identidad</th><th>Estado</th><th>Motivo</th><th></th></tr></thead><tbody id="cBody"></tbody></table>
   </div>
 </section>
 
@@ -503,7 +503,7 @@ function resetData(){
   inv=INV0.map(p=>({...p}));
   units=[]; inv.forEach(p=>{for(let k=0;k<p.qty;k++) units.push({uid:seq++,pid:p.id,winner:null});});
   people=[]; let n=1;
-  for(let i=0;i<120;i++){ const f=FIRST[i%FIRST.length], l=LAST[(i*7+Math.floor(i/FIRST.length))%LAST.length]; people.push({num:n++,name:`${f} ${l}`,email:`${slug(f)}.${slug(l)}@empresa.com`,active:true,reason:null}); }
+  for(let i=0;i<120;i++){ const f=FIRST[i%FIRST.length], l=LAST[(i*7+Math.floor(i/FIRST.length))%LAST.length]; people.push({num:n++,name:`${f} ${l}`,dni:`0801-${1960+(i*7)%45}-${String(10000+i*137).slice(-5)}`,active:true,reason:null}); }
   blocks=[]; autoSplit(10);
 }
 function blockOf(uid){ return blocks.find(b=>b.units.includes(uid)); }
@@ -788,15 +788,15 @@ function renderContacts(){
     <div class="kpi"><b>${off}</b><span>Desactivados</span></div>
     <div class="kpi"><b>${wins}</b><span>Desactivados por ganar</span></div>`;
   const q=slug(cQuery.trim());
-  const rows=people.filter(p=>(cFilter==="all"||(cFilter==="on")===p.active) && (!q||slug(p.name).includes(q)||p.email.includes(q)||pad3(p.num).includes(q)));
+  const rows=people.filter(p=>(cFilter==="all"||(cFilter==="on")===p.active) && (!q||slug(p.name).includes(q)||p.dni.replace(/-/g,"").includes(q.replace(/-/g,""))||pad3(p.num).includes(q)));
   $("cBody").innerHTML=rows.map(p=>{
     if(editing===p.num) return `<tr><td class="n">${pad3(p.num)}</td>
       <td><input class="inp" id="eName" value="${esc(p.name)}" style="width:100%"></td>
-      <td><input class="inp" id="eMail" value="${esc(p.email)}" style="width:100%"></td>
+      <td><input class="inp" id="eMail" value="${esc(p.dni)}" style="width:100%"></td>
       <td colspan="2"><span class="why" id="eMsg"></span></td>
       <td><div class="acts"><button class="lnk ok" data-save="${p.num}">Guardar</button><button class="lnk" data-cancel>Cancelar</button></div></td></tr>`;
     const won=p.reason?.type==="win";
-    return `<tr class="${p.active?"":"off"}"><td class="n">${pad3(p.num)}</td><td class="nm">${esc(p.name)}</td><td>${esc(p.email)}</td>
+    return `<tr class="${p.active?"":"off"}"><td class="n">${pad3(p.num)}</td><td class="nm">${esc(p.name)}</td><td>${esc(p.dni)}</td>
       <td><span class="badge ${p.active?"st-on":"st-off"}">${p.active?"Activo":"Desactivado"}</span></td>
       <td class="why">${reasonText(p)}</td>
       <td><div class="acts">
@@ -807,7 +807,8 @@ function renderContacts(){
   }).join("") || `<tr><td colspan="6" class="why" style="text-align:center;padding:28px">No hay contactos que coincidan.</td></tr>`;
 }
 const person=n=>people.find(p=>p.num===n);
-const validMail=m=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m);
+/* Identidad de Honduras: 13 dígitos, 0000-0000-00000. Acepta con o sin guiones y devuelve la forma con guiones (o null). */
+const normId=v=>{ const d=v.replace(/\D/g,""); return d.length===13?`${d.slice(0,4)}-${d.slice(4,8)}-${d.slice(8)}`:null; };
 $("contacts").addEventListener("click",e=>{
   const g=k=>e.target.closest(`[data-${k}]`);
   let b;
@@ -818,22 +819,22 @@ $("contacts").addEventListener("click",e=>{
     p.active=true; p.reason=null; renderContacts(); }
   else if(b=g("edit")){ editing=+b.dataset.edit; renderContacts(); $("eName").focus(); }
   else if(g("cancel")){ editing=null; renderContacts(); }
-  else if(b=g("save")){ const p=person(+b.dataset.save), nm=$("eName").value.trim(), ml=$("eMail").value.trim().toLowerCase();
+  else if(b=g("save")){ const p=person(+b.dataset.save), nm=$("eName").value.trim(), ml=normId($("eMail").value);
     if(!nm) return $("eMsg").textContent="Escribe el nombre";
-    if(!validMail(ml)) return $("eMsg").textContent="Escribe un correo válido";
-    if(people.some(x=>x!==p&&x.email===ml)) return $("eMsg").textContent="Ese correo ya es de otro contacto";
-    p.name=nm; p.email=ml; editing=null; renderContacts(); }
+    if(!ml) return $("eMsg").textContent="Escribe una identidad válida (0000-0000-00000)";
+    if(people.some(x=>x!==p&&x.dni===ml)) return $("eMsg").textContent="Esa identidad ya es de otro contacto";
+    p.name=nm; p.dni=ml; editing=null; renderContacts(); }
   else if(b=g("rmc")){ const p=person(+b.dataset.rmc); if(confirm(`¿Eliminar a ${p.name} de la lista de contactos?`)){ people=people.filter(x=>x!==p); renderContacts(); } }
 });
 $("cSearch").addEventListener("input",e=>{ cQuery=e.target.value; renderContacts(); });
 $("addForm").addEventListener("submit",e=>{
   e.preventDefault();
-  const nm=$("aName").value.trim(), ml=$("aMail").value.trim().toLowerCase();
+  const nm=$("aName").value.trim(), ml=normId($("aMail").value);
   $("aNameMsg").textContent=nm?"":"Escribe el nombre"; $("aName").classList.toggle("err",!nm);
-  let mm=""; if(!validMail(ml)) mm="Escribe un correo válido"; else if(people.some(x=>x.email===ml)) mm="Ese correo ya está en la lista";
+  let mm=""; if(!ml) mm="Escribe una identidad válida (0000-0000-00000)"; else if(people.some(x=>x.dni===ml)) mm="Esa identidad ya está en la lista";
   $("aMailMsg").textContent=mm; $("aMail").classList.toggle("err",!!mm);
   if(!nm||mm) return;
-  people.push({num:Math.max(0,...people.map(p=>p.num))+1,name:nm,email:ml,active:true,reason:null});
+  people.push({num:Math.max(0,...people.map(p=>p.num))+1,name:nm,dni:ml,active:true,reason:null});
   $("aName").value=""; $("aMail").value=""; renderContacts();
 });
 

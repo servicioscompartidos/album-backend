@@ -3,8 +3,8 @@
 ## Descripción
 Backend de una plataforma para **eventos internos** de la empresa, con dos módulos independientes que comparten una **lista de contactos**:
 
-- **Fotos** (se construye primero): se entra a un evento con su URL o su QR. Los asistentes se registran con nombre y correo, reciben un boleto y suben fotos, ven la galería, descargan fotos y ven la presentación. **El álbum es en tiempo real.**
-- **Rifas** (se construye después): un inventario de premios y sorteos entre los contactos del sistema. Quien gana sale de la lista y no vuelve a participar.
+- **Fotos** (se construye primero): se entra a un evento con su URL o su QR. Los asistentes se registran con **nombre e identidad**, reciben un boleto y suben fotos, ven la galería, descargan fotos y ven la presentación. **El álbum es en tiempo real.**
+- **Rifas** (se construye después): un inventario de premios y sorteos entre los contactos del sistema, que son **las mismas personas que se registran en los álbumes** (identificadas por su identidad). Quien gana sale de la lista y no vuelve a participar.
 
 La **lista de contactos** es la pieza que comparten: los contactos que se registran en los eventos de Fotos son los mismos que después participan en las rifas.
 
@@ -20,7 +20,7 @@ La documentación vive solo en `album-backend/docs/`, incluido el registro de co
 ## Arquitectura por módulos
 | Módulo | Qué contiene | Cuándo |
 |---|---|---|
-| **Core** | Lista de contactos, usuarios Admin/Operador, autenticación, generación de QR, canal de tiempo real. | Primero |
+| **Core** | Lista de contactos, usuario Admin, autenticación, generación de QR, canal de tiempo real. | Primero |
 | **Fotos** | Eventos, registro con boleto, sesión de dispositivo, fotos, subida, moderación, descarga y ZIP, presentación, álbum en tiempo real. | Primero |
 | **Rifas** | Rifas, inventario de premios, lista de participantes de cada rifa, sorteos y ganadores. | Después |
 
@@ -41,14 +41,15 @@ La documentación vive solo en `album-backend/docs/`, incluido el registro de co
 | Validación | `zod` en cada endpoint (body, params y query). Los mismos esquemas sirven para los tipos. |
 | Pruebas | `vitest` y `supertest`, contra una base PostgreSQL de prueba. |
 | Almacenamiento de imágenes | Disco local del servidor (carpeta configurable por variable de entorno) |
-| Autenticación | Admin y Operador: login con usuario y contraseña. Participantes de eventos: registro sin contraseña y token de sesión del dispositivo. |
+| Autenticación | Admin: login con usuario y contraseña. Participantes de eventos: registro sin contraseña y token de sesión del dispositivo. |
 | Tiempo real | Canal en Core (SSE o WebSocket, ver "Decisiones pendientes"). Lo usa el álbum (fotos nuevas, ocultas y borradas) y, si hace falta, la pantalla de sorteo. |
 
-Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a disco), `qrcode` para los QR, `archiver` para el ZIP (en streaming), `argon2` para el hash de contraseñas, sesión de Admin y Operador en una cookie `httpOnly` y logs con `pino`.
+Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a disco), `qrcode` para los QR, `archiver` para el ZIP (en streaming), `argon2` para el hash de contraseñas, sesión del Admin en una cookie `httpOnly` de **12 horas** (`Secure` solo cuando el sitio tenga HTTPS: hoy producción es HTTP y el navegador no guardaría la cookie). **La sesión vive solo en la cookie, firmada con `SESSION_SECRET`** (sin tabla de sesiones): vale hasta que vence; "Cerrar sesión" la borra del navegador, pero una cookie ya emitida no se puede revocar desde el servidor (para invalidarlas todas, se cambia `SESSION_SECRET`) y logs con `pino`.
 
 ### Frontend (proyecto aparte, como referencia)
 - **Vite + React + TypeScript** (`strict`), SPA. En desarrollo, Vite hace de proxy de `/api` hacia el backend (`http://localhost:3000`), así el navegador ve un solo origen y la cookie de sesión funciona igual que en los ambientes desplegados.
 - **TanStack Router**, para el ruteo, con rutas tipadas y parámetros de búsqueda validados.
+- **Arquitectura del frontend:** `docs/frontend-arquitectura.md` (estructura del kit de proyectos admin de la empresa: Axios, Zustand, modal 401, capas `services` → `queries`/`mutation` → `pages`, adaptada a la sesión por cookie). Manda sobre la estructura de la fase 1.
 - **TanStack Query**, para el fetching, el infinite scroll de las fotos (`useInfiniteQuery`), las subidas en segundo plano y la caché que actualiza el tiempo real.
 - Rutas previstas del frontend (orientan el diseño de la API):
 
@@ -56,15 +57,15 @@ Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a di
 |---|---|---|
 | `/e/$slug` | Registro (inicio del evento) | Público |
 | `/e/$slug/boleto` | Boleto | Participante |
-| `/e/$slug/album` | Álbum en tiempo real | Participante (pendiente si también visitante) |
+| `/e/$slug/album` | Álbum en tiempo real | Participante |
 | `/e/$slug/subir` | Subir fotos | Participante |
-| `/e/$slug/presentacion` | Presentación | Participante (pendiente si también visitante) |
-| `/f/$photoId` | Foto (destino del QR de la foto) | Pendiente |
-| `/admin/login` | Login de Admin y Operador | Público |
-| `/admin/eventos`, `/admin/eventos/$id/fotos` | Eventos y moderación de fotos | Admin y Operador |
+| `/e/$slug/presentacion` | Presentación | Participante |
+| `/f/$photoId` | Foto (destino del QR de la foto) | Participante del evento de la foto |
+| `/admin/login` | Login del Admin | Público |
+| `/admin/eventos`, `/admin/eventos/$id/fotos` | Eventos y moderación de fotos | Admin |
 | `/admin/contactos` | Contactos | Admin |
 | `/admin/rifas`, `/admin/rifas/$id/bloques` | Rifas, inventario y bloques | Admin |
-| `/sorteo/$rifaId` | Pantalla de sorteo | Admin y Operador |
+| `/sorteo/$rifaId` | Pantalla de sorteo | Admin |
 - React Hook Form, para los formularios (con `zod` vía `@hookform/resolvers`, usando los mismos esquemas que valida la API).
 - Tailwind CSS.
 - **shadcn/ui** como librería de componentes. Los componentes se copian al proyecto y se adaptan a la marca UNO a través de las variables del tema:
@@ -122,23 +123,22 @@ Cada fase la implementa un **equipo de agentes** (agent teams de Claude Code): e
 Sin contraseña para los participantes, sin app que descargar y sin pasos extra. Si se cae la señal no se pierde nada.
 
 ## Roles
-- **Admin (con login):** configura todo. Gestiona contactos, eventos y operadores. Oculta y elimina fotos. Descarga el ZIP. En Rifas: crea rifas, carga el inventario de premios y arma la lista de participantes.
-- **Operador (con login):** trabaja durante el evento. Modera fotos (ocultar y mostrar). En Rifas: **ejecuta los sorteos**. No crea, edita ni borra eventos, rifas, premios, contactos ni configuración.
-- **Participante (registrado en un evento, sin contraseña):** se registra con nombre y correo y recibe un boleto. Sube fotos, ve la galería, descarga fotos de a una y ve la presentación. **No puede borrar fotos.** Al registrarse queda en la lista de contactos y puede ser incluido en rifas.
-- **Visitante (sin registrarse):** para subir fotos tiene que registrarse. Si puede ver la galería sin registrarse está pendiente.
+- **Admin (con login):** es el **único rol de gestión** (no hay Operador). Hace todo: gestiona contactos y eventos (crea los álbumes), modera las fotos (las oculta, las vuelve a mostrar y las elimina), descarga el ZIP y la presentación, y en Rifas crea las rifas, carga el inventario de premios, arma la lista de participantes y los bloques, y **ejecuta los sorteos** desde la pantalla de sorteo.
+- **Participante (registrado en un evento, sin contraseña):** se registra con nombre e identidad y recibe un boleto. Sube fotos, ve la galería, descarga fotos de a una y ve la presentación. **No puede borrar fotos.** Al registrarse queda en la lista de contactos y puede ser incluido en rifas.
+- **Visitante (sin registrarse):** no ve nada del evento. Cualquier página del evento lo lleva al registro (nombre e identidad).
 
 ## Dominio
 ### Core
-- **Contacto:** una persona (empleado, invitado o proveedor). Tiene nombre y **correo, único en todo el sistema**. Se acepta **cualquier dominio**. El correo se guarda normalizado (sin espacios y en minúsculas), y la unicidad se compara sobre esa forma. Además tiene la fecha de alta y su origen (registro en un evento, alta manual o importación). Es la lista que se reutiliza entre módulos.
+- **Contacto:** una persona (empleado, invitado o proveedor). Tiene nombre e **identidad, única en todo el sistema**. La identidad es el número de identidad de Honduras, de 13 dígitos con el formato **`0801-1997-04643`** (4-4-5). Se acepta con o sin guiones y se guarda normalizada con guiones; la unicidad se compara sobre esa forma. No se pide correo. Además tiene la fecha de alta y su origen (registro en un evento, alta manual o importación). Es la lista que se reutiliza entre módulos.
   - **Estado:** `activo` o `desactivado`, con el **motivo** y la fecha: "ganó [premio] en [rifa / bloque]" o "desactivado manualmente". Solo los contactos activos entran en los sorteos. El Admin puede desactivar y reactivar a mano.
-  - Si alguien se registra en un evento con un correo que ya existe, se reutiliza el mismo contacto: no se duplica.
+  - Si alguien se registra en un evento con una identidad que ya existe, se reutiliza el mismo contacto: no se duplica. Así, quien se registra en un álbum es el mismo contacto que después entra en los sorteos.
   - Si el nombre llega distinto, se conserva el existente (ver "Decisiones pendientes").
-- **Usuario de gestión:** Admin u Operador, con usuario, contraseña (hash) y rol. No es un contacto.
+- **Usuario Admin:** usuario y contraseña (hash). No es un contacto. El primero se crea con las variables `ADMIN_INITIAL_USERNAME` y `ADMIN_INITIAL_PASSWORD`.
 
 ### Fotos
 - **Evento:** nombre, descripción, fecha, identificador público para la URL (slug) y fecha de creación. Tiene una URL pública y un QR. Cada evento tiene su álbum de fotos.
 - **Registro en un evento:** une un contacto con un evento y le asigna un **número de boleto** que genera el sistema, consecutivo dentro del evento (#001, #002…). Un contacto tiene a lo sumo un registro por evento. Si se registra dos veces, recibe el mismo boleto.
-- **Sesión de dispositivo:** un token que se genera al registrarse y se guarda en el navegador. Si el participante vuelve a escanear el QR, entra directo. Si el token se pierde, se vuelve a registrar con el mismo correo y recupera su boleto.
+- **Sesión de dispositivo:** un token que se genera al registrarse y se guarda en el navegador. Si el participante vuelve a escanear el QR, entra directo. Si el token se pierde, se vuelve a registrar con la misma identidad y recupera su boleto. **Sin registro en ese teléfono no se puede ver nada del evento:** el álbum, el boleto, la subida, la presentación y la foto de un QR redirigen al registro (`/e/$slug`) y, al registrarse, vuelven a la página que se quería abrir.
 - **Foto:** pertenece a un evento y al registro de quien la subió. Tiene su propia URL pública y su propio QR. Guarda el archivo en disco y en la BD su ruta, el nombre del archivo, una **descripción opcional**, la fecha de creación y `hidden_at` (si está oculta).
 
 ### Rifas (módulo independiente)
@@ -151,18 +151,18 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 ## Funcionalidades
 ### Core
 1. **Lista de contactos (Admin):**
-   - Ver la lista con un resumen (total, activos, desactivados y desactivados por ganar), buscar por nombre, correo o número, y filtrar por Todos, Activos o Desactivados.
-   - Agregar, editar, importar y eliminar contactos. El correo es único y se valida su formato. No se puede eliminar un contacto que tiene un premio asignado, para no perder el historial.
+   - Ver la lista con un resumen (total, activos, desactivados y desactivados por ganar), buscar por nombre, identidad o número, y filtrar por Todos, Activos o Desactivados.
+   - Agregar, editar, importar y eliminar contactos. La identidad es única y se valida su formato (`0000-0000-00000`). No se puede eliminar un contacto que tiene un premio asignado, para no perder el historial.
    - **Desactivar y reactivar** a mano. Cada contacto desactivado muestra su motivo. Para reactivar a alguien que ya ganó, se pide confirmación.
    - Los registros de los eventos agregan contactos solos.
 2. **QR:** el backend genera los QR del evento y de cada foto, y se pueden descargar para imprimir. **Un QR funciona mientras exista lo que apunta**, sin horario. Si ya no existe, la URL responde con un "ya no está disponible" claro.
 3. **Tiempo real:** un canal que empuja cambios a los clientes conectados.
-4. **Gestión de operadores (Admin).**
+4. **Acceso del Admin:** login con usuario y contraseña. Todo lo de `/admin` y la pantalla de sorteo piden la sesión del Admin. No hay otros roles de gestión.
 
 ### Fotos
-5. **Inicio = formulario de registro:** se llega con el QR o la URL del evento. Pide solo **Nombre** y **Correo**, y en el mismo formulario muestra el aviso de privacidad: *"Las fotos que compartas serán visibles para los asistentes del evento."* Crea o reutiliza el contacto, crea el registro con su boleto, muestra el boleto en grande y lleva al álbum. Si el dispositivo ya está registrado en ese evento, salta el formulario.
+5. **Inicio = formulario de registro:** se llega con el QR o la URL del evento. Pide solo **Nombre** e **Identidad** (con máscara `0000-0000-00000`), y en el mismo formulario muestra el aviso de privacidad: *"Las fotos que compartas serán visibles para los asistentes del evento."* Crea o reutiliza el contacto, crea el registro con su boleto, muestra el boleto en grande y lleva al álbum. Si el dispositivo ya está registrado en ese evento, salta el formulario.
 6. **Listado de álbumes:** muestra los eventos con su álbum. En qué ruta queda está pendiente.
-7. **Vista de álbum (tiempo real):** fotos con **infinite scroll**, de la más reciente a la más vieja, sin otros filtros. La API las entrega paginadas, con cursor. Las fotos ocultas solo las ven el Admin y el Operador.
+7. **Vista de álbum (tiempo real):** fotos con **infinite scroll**, de la más reciente a la más vieja, sin otros filtros. La API las entrega paginadas, con cursor. Las fotos ocultas solo las ve el Admin.
    - **Tiempo real:** todos los que tienen el álbum abierto reciben al instante las fotos nuevas, las que se ocultan y las que se borran, sin recargar la página. Se ve un indicador **"En vivo"**.
    - **Foto nueva:** si la persona está arriba del todo, la foto aparece al principio de la grilla con una animación corta. Si bajó a ver fotos más viejas, la grilla **no se mueve**: aparece una píldora "↑ 3 fotos nuevas" y, al tocarla, sube y las muestra.
    - **Foto oculta o borrada:** desaparece de la grilla (y de la presentación) de todos al instante. Si alguien la tenía abierta en su detalle, ve "Esta foto ya no está disponible".
@@ -174,7 +174,7 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
    - El endpoint tiene que aguantar reintentos sin duplicar fotos.
    - La descripción es opcional y no bloquea la subida.
    - Al terminar se muestra el aviso "3 fotos compartidas".
-9. **Moderación:** el Admin y el Operador ocultan o vuelven a mostrar fotos. **Solo el Admin borra fotos.**
+9. **Moderación (Admin):** oculta, vuelve a mostrar y elimina fotos.
 10. **Descarga:** participantes y visitantes descargan de a una foto. El Admin descarga todas las fotos visibles del álbum en un ZIP.
 11. **Presentación:** la API entrega las fotos visibles, ordenadas, para el slideshow.
 
@@ -188,8 +188,8 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
     - **Eliminar un premio del inventario** (✕ en "Sin asignar"): baja en 1 la cantidad total de ese premio, previa confirmación.
     - No se puede cambiar nada de un bloque sorteado.
     - Resumen: total de premios, bloques, bloques sorteados, premios sin asignar y participantes elegibles. Avisa si un bloque tiene más premios que participantes elegibles.
-15. **Sortear un bloque (Operador o Admin):**
-    - El Operador elige el bloque (por defecto el siguiente pendiente) y presiona **SORTEAR BLOQUE**.
+15. **Sortear un bloque (Admin):**
+    - El Admin elige el bloque (por defecto el siguiente pendiente) y presiona **SORTEAR BLOQUE**.
     - El **backend**, en **una sola transacción**, elige al azar (con `crypto.randomInt`, nunca en el frontend) **N participantes elegibles distintos** (N = lugares del bloque), le asigna a cada uno un lugar del bloque, **desactiva su contacto** (motivo: el premio, la rifa y el bloque, así salen de todos los sorteos siguientes) y marca el bloque como `sorteado`. El resultado completo se guarda **antes** de que empiece la animación.
     - Si hay menos participantes elegibles que lugares en el bloque, el sorteo no se ejecuta y avisa.
     - Un bloque se sortea una sola vez. Dos clicks seguidos o dos pantallas abiertas no pueden sortear el mismo bloque dos veces (bloqueo de fila o una condición de estado en el `UPDATE`).
@@ -211,12 +211,11 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 2. Si se cae internet 2 minutos no se pierde nada: las fotos se reintentan solas y el registro queda guardado en el teléfono.
 3. Una foto subida aparece en los teléfonos que tienen el álbum abierto en menos de 2 segundos, sin recargar.
 4. (Rifas) Un mismo contacto nunca gana dos veces en la misma rifa, un bloque nunca se sortea dos veces y nunca se asignan más premios que los del inventario.
-5. (Rifas) El Operador sortea un bloque de 10 premios con una sola tecla, y la animación completa dura menos de 15 segundos.
+5. (Rifas) El Admin sortea un bloque de 10 premios con una sola tecla, y la animación completa dura menos de 15 segundos.
 
 ## Decisiones pendientes (a definir en cada feature)
 - **Formulario de inicio:** ¿es siempre el de un evento (lo abre su QR o su URL), o también hay uno general en la raíz del sitio?
-- **Nombre distinto para un correo existente:** ¿se conserva el nombre guardado o se actualiza con el último?
-- **Ver la galería sin registrarse:** ¿un visitante puede ver el álbum, la presentación o la foto de un QR sin registrarse?
+- **Nombre distinto para una identidad existente:** ¿se conserva el nombre guardado o se actualiza con el último?
 - **Listado de álbumes:** ¿en qué ruta queda y quién lo ve?
 - **Subidas idempotentes:** que el frontend mande un ID por archivo (UUID) para que un reintento no duplique la foto.
 - **Tecnología del tiempo real:** SSE o WebSocket. Los clientes solo reciben eventos y las acciones van por REST, así que SSE alcanzaría (además trae reconexión y `Last-Event-ID` de serie). Hay que confirmar que el servidor o el proxy (Nginx/IIS) no corten las conexiones largas.
@@ -225,7 +224,7 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 - **Rifas:**
   - **Asignación del premio dentro del bloque:** ¿el primer número que sale gana el primer premio del bloque (en el orden del bloque), o los premios se reparten al azar entre los N ganadores? El mockup usa el orden del bloque.
   - ¿Hace falta registrar "no se presentó" y volver a sortear ese lugar?
-  - ¿La pantalla proyectada se controla desde la misma computadora, o el Operador la maneja desde su celular (control remoto por tiempo real)?
+  - ¿La pantalla proyectada se controla desde la misma computadora, o el Admin la maneja desde su celular (control remoto por tiempo real)?
 
 ## Convenciones
 - API REST con respuestas JSON. **Todas las respuestas usan las clases `ApiResponse` y `ApiError`** de `src/shared/http/api-response.ts` (el código fuente es fijo, ver la especificación de la feature 1, fase 1):

@@ -25,13 +25,13 @@ Este documento es fijo y vale para **todas las fases**. Cada prompt de fase dice
 ## El contrato
 - Vive en `album-backend/docs/api/contratos.md`, **una sección por pantalla**, en el orden de las fases. Solo lo edita backend.
 - Cada endpoint de la sección dice:
-  - Método y ruta, quién puede llamarlo (público, participante, Operador, Admin) y cómo se autentica (cookie, token de dispositivo).
+  - Método y ruta, quién puede llamarlo (público, participante, Admin) y cómo se autentica (cookie, token de dispositivo).
   - Params, query y body: el **esquema zod copiado textual** del `validators.ts` del backend.
   - Respuesta de éxito: status y la forma de `data` (con un ejemplo JSON completo del `ApiResponse`).
   - Errores posibles: status, `title` y cuándo ocurren. Para el 400 de validación, qué `path` pueden venir en `data`.
   - Si emite eventos de tiempo real: nombre del evento y su payload.
 - Todas las respuestas siguen la convención `ApiResponse` / `ApiError` del contexto del proyecto. El contrato no la repite: solo describe `data`.
-- En el frontend, los esquemas zod del contrato se copian a `src/api/contracts/<modulo>.ts`, con un comentario que diga de qué sección del contrato salen. Se usan para tipar las respuestas y como resolver de React Hook Form. Si el contrato cambia, frontend actualiza la copia.
+- En el frontend, los esquemas zod del contrato se copian a `src/schemas/<modulo>/`, con un comentario que diga de qué sección del contrato salen. Se usan para tipar las respuestas y como resolver de React Hook Form. Si el contrato cambia, frontend actualiza la copia.
 
 ## El ciclo de cada pantalla
 El líder crea en la lista de tareas compartida, por cada pantalla de la fase, dos tareas: `backend: <pantalla>` y `frontend: <pantalla>`. Después cada pantalla pasa por estos pasos, con estos mensajes:
@@ -52,14 +52,12 @@ El líder crea en la lista de tareas compartida, por cada pantalla de la fase, d
 Mientras una pantalla espera respuesta, cada uno avanza con la siguiente: no hace falta bloquearse.
 
 ## Reglas del frontend para consumir la API
-- Un solo cliente HTTP (`src/api/client.ts`) para todo:
-  - Pide siempre a rutas relativas `/api/...` con `credentials: 'include'`.
-  - Si la respuesta tiene `success: true`, devuelve `data` tipado con el esquema del contrato.
-  - Si no, lanza un `ApiClientError` con `statusCode`, `title`, `message` y `data`.
-  - Un error de red (sin respuesta) lanza un `ApiClientError` propio con `title: "Sin conexión"`.
-- Los formularios mapean un 400 de validación a los campos con `setError(path, { message })`. Los errores que no son de un campo se muestran con Sonner usando `title` y `message`.
-- Un 401 en una ruta de admin manda a `/admin/login` (desde la fase de autenticación).
-- Las query keys de TanStack Query se definen en un solo lugar por módulo (`src/api/<modulo>/keys.ts`).
+La arquitectura completa está en `docs/frontend-arquitectura.md`. Lo esencial:
+- Una sola instancia de Axios (`src/features/axios/`) para todo: `baseURL: '/api'`, `withCredentials: true` y el token de dispositivo del participante en `X-Device-Token`. Ningún componente llama a Axios directo: siempre `routes` → `pages` → `queries`/`mutation` → `services` → Axios.
+- Los services devuelven el `data` del `ApiResponse`. Los errores se muestran con los toasts globales de TanStack Query (`title` y `message`), salvo `meta: { showToast: false }`.
+- Los formularios mapean un 400 de validación a los campos con `setError(path, { message })` (un solo helper, `applyValidationErrors`).
+- Un 401 en una ruta del Admin abre el modal "Sesión expirada"; en una ruta del evento, borra el registro del teléfono y manda al registro.
+- Las query keys viven en los `queryOptions` de `src/queries/<modulo>/`.
 
 ## Definición de terminado de una pantalla
 - El contrato está en `contratos.md` y la copia del frontend coincide.
