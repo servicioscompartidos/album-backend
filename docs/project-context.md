@@ -95,24 +95,23 @@ Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a di
   - Controles táctiles de al menos 44px.
 
 ## Ambientes y despliegue
-Hay tres ambientes. Cada uno tiene su propia base de datos, su carpeta de fotos y sus secretos: **nunca se comparten datos entre pruebas y producción.**
+Se sigue **tal cual** la guía de despliegue de la empresa (*Despliegue automático: GitHub Actions → self-hosted runner → Portainer*): un solo ambiente en el servidor, producción. Las pruebas se hacen en local.
 
 | Ambiente | Rama | Cuándo se despliega | Para qué |
 |---|---|---|---|
 | Local | `dev` (o cualquiera) | `pnpm dev` + PostgreSQL en Docker | Desarrollo y pruebas de la rama `dev`. **El CI no corre sobre `dev`.** |
-| **Pruebas** | `main` | Automático, al hacer merge a `main` | Primer deploy de cada merge, con su propia base: si falla, no se despliega producción. |
-| **Producción** | `main` | Automático, después de que pruebas quedó sano con el mismo commit | El evento real. |
+| **Producción** | `main` | Automático, al hacer merge a `main` (job `deploy`, GitHub Environment `production`) | El evento real. |
 
-- **Esquema** (según la guía de despliegue reutilizable de la empresa): GitHub Actions corre las pruebas y el build de Docker en cada PR. Al hacer merge, un job corre en un **runner self-hosted** dentro de la red interna, dispara el **webhook de Portainer** del ambiente y espera a que el contenedor nuevo responda en su health. Portainer clona el repo y buildea en el servidor: no hay registry de imágenes.
-- **Un stack de Portainer por repo y por ambiente:** `album-backend-pruebas`, `album-backend-prod`, `album-frontend-pruebas` y `album-frontend-prod`. Los dos ambientes usan el mismo archivo de compose (`compose.deploy.yaml`), parametrizado con variables (`APP_ENV`, puertos, nombre de la red). Portainer prefija los volúmenes con el nombre del stack, así que la base y las fotos de cada ambiente quedan separadas.
-- **El frontend es un contenedor nginx** que sirve el build de Vite y hace de proxy de `/api` hacia el backend de su mismo ambiente, por una red de Docker compartida (`album-pruebas-net` o `album-prod-net`). Resultado: **un solo origen por ambiente**, sin problemas de CORS ni de cookies entre sitios. nginx no bufferea `/api` (lo necesita el tiempo real por SSE) y acepta bodies del tamaño de las subidas.
+- **Esquema** (según la guía de despliegue reutilizable de la empresa): GitHub Actions corre las pruebas y el build de Docker en cada PR. Al hacer merge, un job corre en un **runner self-hosted** dentro de la red interna, dispara el **webhook de Portainer** del stack y espera a que el contenedor nuevo responda en su health. Portainer clona el repo y buildea en el servidor: no hay registry de imágenes.
+- **Un stack de Portainer por repo:** `album-backend-prod` y `album-frontend-prod`, con `compose.deploy.yaml` desde `refs/heads/main`. El compose está parametrizado con `APP_ENV` (en el servidor, `prod`; `pruebas` queda solo para el ensayo local del compose).
+- **El frontend es un contenedor nginx** que sirve el build de Vite y hace de proxy de `/api` hacia el backend, por una red de Docker compartida (`album-prod-net`). Resultado: **un solo origen**, sin problemas de CORS ni de cookies entre sitios. nginx no bufferea `/api` (lo necesita el tiempo real por SSE) y acepta bodies del tamaño de las subidas.
 - **Health:**
   - `GET /api/health/live`: liveness puro, **no toca la base**, devuelve `uptimeSeconds`. Lo usan el `HEALTHCHECK` de Docker y el job de deploy.
   - `GET /api/health`: diagnóstico con la base (no se usa para el healthcheck).
   - En el frontend, `/version.json` con `builtAt` (segundos desde epoch). El deploy del frontend se confirma cuando `builtAt` es posterior al disparo del webhook.
-- **Migraciones:** un servicio `migrator` corre `pnpm db:migrate` una vez por deploy, antes de que arranque el backend. Los seeds que pisan datos van detrás de `SEED=false` por defecto. En pruebas se pueden cargar datos de prueba; en producción, nunca.
-- **Fotos:** la carpeta de uploads es un **volumen con nombre** por ambiente. El respaldo de la base y de ese volumen en producción es responsabilidad de operación (ver el runbook `docs/despliegue.md`).
-- **Diferencias por ambiente** (variables cargadas en cada stack de Portainer): `APP_ENV` (`pruebas` o `prod`), `PUBLIC_BASE_URL` (los QR apuntan a la URL del frontend de **ese** ambiente), `SESSION_SECRET`, las credenciales de PostgreSQL y del admin inicial, y los puertos publicados. El frontend de pruebas muestra una franja visible **"Ambiente de pruebas"**.
+- **Migraciones:** un servicio `migrator` corre `pnpm db:migrate` una vez por deploy, antes de que arranque el backend. Los seeds que pisan datos van detrás de `SEED=false` por defecto: en producción, nunca se activan (solo en local).
+- **Fotos:** la carpeta de uploads es un **volumen con nombre** del stack. El respaldo de la base y de ese volumen es responsabilidad de operación (ver el runbook `docs/despliegue.md`).
+- **Variables del servidor** (cargadas en cada stack de Portainer): `APP_ENV=prod`, `PUBLIC_BASE_URL` (los QR apuntan a la URL del frontend, puerto **10076**), `SESSION_SECRET`, las credenciales de PostgreSQL y del admin inicial, y los puertos publicados. El valor `pruebas` de `APP_ENV` sigue existiendo en el código (franja "Ambiente de pruebas") para el ensayo local del compose, pero no hay ambiente de pruebas en el servidor.
 
 ## Forma de trabajo: equipo backend + frontend
 Cada fase la implementa un **equipo de agentes** (agent teams de Claude Code): el líder y dos compañeros, **backend** (dueño de `album-backend`, salvo `docs/`) y **frontend** (dueño de `album-frontend`). Trabajan **pantalla por pantalla**: el backend publica el contrato de los endpoints de la pantalla, el frontend lo acepta o pide cambios, los dos implementan en paralelo y el frontend lo integra contra la API real. El protocolo completo está en `docs/prompts/equipo-fullstack.md`.

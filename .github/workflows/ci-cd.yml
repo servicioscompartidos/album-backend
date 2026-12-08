@@ -1,8 +1,8 @@
-# CI/CD del backend (guía de despliegue reutilizable, sección 6, adaptada a dos ambientes).
-# Una sola rama: main. Pruebas y producción son dos GitHub Environments y dos stacks de Portainer.
+# CI/CD del backend, según la guía de despliegue de la empresa
+# (GitHub Actions → self-hosted runner → webhook de Portainer). Un solo ambiente: producción.
 # - PR a main: test + docker build (sin push). Nunca despliega.
-# - Push (merge) a main: deploy a "pruebas" y, si queda sano, deploy a "prod".
-# - A mano (Run workflow) sobre main: igual que un push; con "solo pruebas" no toca producción.
+# - Merge (push) a main o "Run workflow" sobre main: test + docker → deploy.
+# La rama dev se prueba en local: el CI no corre sobre ella.
 name: ci-cd
 
 on:
@@ -14,11 +14,6 @@ on:
     branches: [main]
     paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
-    inputs:
-      solo_pruebas:
-        description: Desplegar solo en pruebas (no tocar producción)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -83,20 +78,58 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
-  # Nunca en un PR: el runner interno no ejecuta código sin revisar. Solo desde main.
-  deploy-pruebas:
+  deploy:
     needs: [test, docker]
+    # Nunca en un PR: así el runner interno no ejecuta código sin revisar.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/deploy.yml
-    with:
-      ambiente: pruebas
-    secrets: inherit
+    runs-on: [self-hosted, portainer]
+    environment: production
+    concurrency:
+      group: deploy-backend
+      cancel-in-progress: false
+    timeout-minutes: 25
+    env:
+      PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
+      HEALTH_URL: ${{ vars.HEALTH_URL }}
+      PORTAINER_TLS_INSECURE: ${{ vars.PORTAINER_TLS_INSECURE }}
+      HEALTH_TIMEOUT_SECONDS: '900'
+    steps:
+      - name: Validar configuración
+        run: |
+          missing=0
+          [ -z "$PORTAINER_WEBHOOK_URL" ] && { echo "::error::Falta el secreto PORTAINER_WEBHOOK_URL en el environment production"; missing=1; }
+          [ -z "$HEALTH_URL" ] && { echo "::error::Falta la variable HEALTH_URL en el environment production"; missing=1; }
+          exit $missing
 
-  # Producción solo si pruebas quedó sano con el mismo commit.
-  deploy-prod:
-    needs: [deploy-pruebas]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !inputs.solo_pruebas
-    uses: ./.github/workflows/deploy.yml
-    with:
-      ambiente: prod
-    secrets: inherit
+      - name: Disparar redeploy en Portainer
+        run: |
+          date +%s > "$RUNNER_TEMP/deploy_started_at"
+          tls_opts=""
+          [ "${PORTAINER_TLS_INSECURE:-true}" = "true" ] && tls_opts="--insecure"
+          set +e
+          curl --fail --silent --show-error --max-time 600 $tls_opts -X POST "$PORTAINER_WEBHOOK_URL"
+          rc=$?
+          set -e
+          if [ $rc -eq 28 ]; then
+            echo "::warning::Webhook sin respuesta en 600s; se sigue verificando el health."
+          elif [ $rc -ne 0 ]; then
+            echo "::error::Webhook falló (curl exit $rc)."; exit $rc
+          fi
+
+      # Contenedor nuevo = uptimeSeconds menor que el tiempo desde el webhook.
+      - name: Esperar backend nuevo (health)
+        run: |
+          started_at=$(cat "$RUNNER_TEMP/deploy_started_at")
+          deadline=$(( $(date +%s) + HEALTH_TIMEOUT_SECONDS ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            body=$(curl --fail --silent --max-time 10 "$HEALTH_URL" || true)
+            uptime=$(printf '%s' "$body" | grep -o '"uptimeSeconds":[0-9]*' | grep -o '[0-9]*$' || true)
+            elapsed=$(( $(date +%s) - started_at ))
+            if [ -n "$uptime" ] && [ "$uptime" -lt "$elapsed" ]; then
+              echo "Backend nuevo vivo (uptime ${uptime}s, deploy hace ${elapsed}s)."; exit 0
+            fi
+            echo "Esperando... (uptime='${uptime:-sin respuesta}', ${elapsed}s)"
+            sleep 15
+          done
+          echo "::error::El backend no quedó vivo en ${HEALTH_TIMEOUT_SECONDS}s. Revisar logs de migrator y backend en Portainer."
+          exit 1

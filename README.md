@@ -96,13 +96,12 @@ Las migraciones **no** se aplican solas al arrancar el servidor: se corren con `
 
 ## Despliegue
 
-Pruebas y producción se despliegan solos desde `main` con GitHub Actions → runner self-hosted → webhook de Portainer (`dev` se prueba en local; el CI no corre sobre ella). Archivos:
+Producción se despliega sola desde `main` con GitHub Actions → runner self-hosted → webhook de Portainer, según la guía de despliegue de la empresa (`dev` se prueba en local; el CI no corre sobre ella). Archivos:
 
 - `Dockerfile`: multi-stage. El stage `build` lo usa el servicio `migrator`; el final corre `node dist/server.js` con el usuario `node` y `HEALTHCHECK` a `/api/health/live`.
 - `compose.deploy.yaml`: el stack de Portainer (`postgres`, `migrator`, `backend`), el mismo para los dos ambientes. Crea la red `album-<APP_ENV>-net` que usa el frontend.
-- `.env.deploy.example`: las variables de cada stack, con qué lleva cada una en pruebas y en producción.
-- `.github/workflows/ci-cd.yml`: pruebas y build de Docker en cada PR a `main`; en cada push a `main`, deploy a pruebas y, si queda sano, a producción.
-- `.github/workflows/deploy.yml`: los pasos del deploy a un ambiente (webhook + health), reutilizable.
+- `.env.deploy.example`: las variables del stack `album-backend-prod`.
+- `.github/workflows/ci-cd.yml`: pruebas y build de Docker en cada PR a `main`; en cada push a `main`, el job `deploy` (environment `production`).
 
 El contrato con el nginx del frontend está en `docs/api/contratos.md` ("Fase 2: despliegue") y la puesta en marcha y la operación, en `docs/despliegue.md`.
 

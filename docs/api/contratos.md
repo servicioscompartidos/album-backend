@@ -168,8 +168,8 @@ Pantalla: ninguna. En esta fase el "contrato" son los acuerdos entre los dos con
 | Valor | Dónde | Desde |
 |---|---|---|
 | `local` | Desarrollo (`pnpm dev`). Es el valor por defecto si la variable no está. | cualquiera |
-| `pruebas` | Stacks `album-backend-pruebas` y `album-frontend-pruebas`. | `main` (primero) |
-| `prod` | Stacks `album-backend-prod` y `album-frontend-prod`. | `main` (si pruebas quedó sano) |
+| `pruebas` | Solo el ensayo local de los `compose.deploy.yaml` (no hay ambiente de pruebas en el servidor). | local |
+| `prod` | Stacks `album-backend-prod` y `album-frontend-prod`. | `main` |
 
 Ningún otro valor es válido: el backend no arranca con otro (`APP_ENV: Tiene que ser local, pruebas o prod` en el log) y los dos `compose.deploy.yaml` no levantan si falta.
 
@@ -196,7 +196,7 @@ Ningún otro valor es válido: el backend no arranca con otro (`APP_ENV: Tiene q
 
 ### Health
 
-- `GET /api/health/live`: lo usan el `HEALTHCHECK` del contenedor del backend (`http://localhost:3000/api/health/live`), el deploy del backend (`BACKEND_HEALTH_URL`, contra el puerto publicado) y el deploy del frontend (`${FRONTEND_URL}/api/health/live`, a través de nginx). No toca la base. Sin cambios respecto de la fase 1.
+- `GET /api/health/live`: lo usan el `HEALTHCHECK` del contenedor del backend (`http://localhost:3000/api/health/live`), el deploy del backend (`HEALTH_URL` del repo backend, contra el puerto publicado) y el deploy del frontend (el origen de su `HEALTH_URL` + `/api/health/live`, a través de nginx). No toca la base. Sin cambios respecto de la fase 1.
 - `GET /api/health`: desde esta fase `data` incluye **`appEnv`** (el `APP_ENV` del backend). Ver "Fase 1: health". Es un campo agregado: no cambia ni quita los existentes.
 
 ### Mismo origen
