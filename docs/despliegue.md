@@ -40,8 +40,8 @@ Portainer clona el repo y buildea en el servidor: no hay registry de imágenes.
 |---|---|---|
 | Host de Portainer | `<https://host:9443>` | `<igual u otro>` |
 | Puerto publicado del backend (`BACKEND_HOST_PORT`) | `<p. ej. 3101>` | `<p. ej. 3001>` |
-| Puerto publicado del frontend (`FRONTEND_HOST_PORT`) | `<p. ej. 8181>` | `<p. ej. 8081>` |
-| URL pública del frontend (`PUBLIC_BASE_URL`, `FRONTEND_URL`) | `<http://host:8181>` | `<https://album.dominio>` |
+| Puerto publicado del frontend (`FRONTEND_HOST_PORT`) | `<p. ej. 8181>` | **`10076`** (definido) |
+| URL pública del frontend (`PUBLIC_BASE_URL`, `FRONTEND_URL`) | `<http://host:8181>` | `<http://host:10076>` o el dominio que se defina |
 | URL del health del backend (`BACKEND_HEALTH_URL`) | `<http://host:3101/api/health/live>` | `<http://host:3001/api/health/live>` |
 
 > Pendiente de decidir (ver el contexto del proyecto): si los celulares entran solo por la red interna o también desde afuera, y con qué dominio y HTTPS.
@@ -71,7 +71,7 @@ En **cada repo**, Settings → Environments → crear **`pruebas`** y **`prod`**
 |---|---|---|---|---|
 | ambos | Secreto | `PORTAINER_WEBHOOK_URL` | Webhook del stack `album-<repo>-pruebas` | Webhook del stack `album-<repo>-prod` |
 | `album-backend` | Variable | `BACKEND_HEALTH_URL` | `http://<host>:3101/api/health/live` | `http://<host>:3001/api/health/live` |
-| `album-frontend` | Variable | `FRONTEND_URL` | `http://<host>:8181` | `<URL pública de prod>` |
+| `album-frontend` | Variable | `FRONTEND_URL` | `http://<host>:8181` | `http://<host>:10076` (o el dominio de prod) |
 | ambos | Variable (opcional) | `PORTAINER_TLS_INSECURE` | `false` solo si Portainer tiene certificado válido | ídem |
 
 En el environment **`prod`**, activar *Required reviewers*: cada deploy a producción espera la aprobación de alguien.
@@ -116,7 +116,7 @@ Para cada uno de los cuatro stacks de la sección 2, **en este orden: backend de
 | `POSTGRES_PASSWORD` | Sí | clave de pruebas | clave fuerte, **distinta** |
 | `POSTGRES_DB` | Sí | `album_pruebas` | `album_prod` |
 | `SESSION_SECRET` | Sí (mínimo 32 caracteres) | uno propio | otro distinto |
-| `PUBLIC_BASE_URL` | Sí | URL del frontend de pruebas (`http://<host>:8181`) | URL del frontend de prod |
+| `PUBLIC_BASE_URL` | Sí | URL del frontend de pruebas (`http://<host>:8181`) | URL del frontend de prod (`http://<host>:10076` o el dominio) |
 | `CORS_ORIGINS` | Sí | igual que `PUBLIC_BASE_URL` | igual que `PUBLIC_BASE_URL` |
 | `ADMIN_INITIAL_USERNAME` | Sí (mínimo 3) | `admin` | el que se defina |
 | `ADMIN_INITIAL_PASSWORD` | Sí (mínimo 8) | clave de pruebas | clave fuerte |
@@ -134,7 +134,7 @@ Para cada uno de los cuatro stacks de la sección 2, **en este orden: backend de
 | Variable | Obligatoria | Pruebas | Producción |
 |---|---|---|---|
 | `APP_ENV` | Sí (el contenedor no arranca si no es `pruebas` o `prod`) | `pruebas` | `prod` |
-| `FRONTEND_HOST_PORT` | Sí | `8181` | `8081` |
+| `FRONTEND_HOST_PORT` | Sí | `8181` | `10076` |
 | `BACKEND_UPSTREAM` | No (`http://backend:3000`) | sin cargar | sin cargar |
 
 Los cuatro puertos publicados tienen que ser distintos entre sí si los stacks comparten host.
