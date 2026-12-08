@@ -1,4 +1,4 @@
-# Stack del backend en Portainer: el mismo archivo para pruebas (rama dev) y producción (rama main).
+# Stack del backend en Portainer: el mismo archivo para pruebas y producción (los dos desde main).
 # Lo que cambia entre ambientes son las variables del stack (ver .env.deploy.example).
 # Stacks: album-backend-pruebas y album-backend-prod. Este stack crea la red album-${APP_ENV}-net,
 # a la que se une el stack del frontend del mismo ambiente: se levanta ANTES que el del frontend.

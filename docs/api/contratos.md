@@ -165,11 +165,11 @@ Pantalla: ninguna. En esta fase el "contrato" son los acuerdos entre los dos con
 
 ### Ambientes (`APP_ENV`)
 
-| Valor | Dónde | Rama |
+| Valor | Dónde | Desde |
 |---|---|---|
 | `local` | Desarrollo (`pnpm dev`). Es el valor por defecto si la variable no está. | cualquiera |
-| `pruebas` | Stacks `album-backend-pruebas` y `album-frontend-pruebas`. | `dev` |
-| `prod` | Stacks `album-backend-prod` y `album-frontend-prod`. | `main` |
+| `pruebas` | Stacks `album-backend-pruebas` y `album-frontend-pruebas`. | `main` (primero) |
+| `prod` | Stacks `album-backend-prod` y `album-frontend-prod`. | `main` (si pruebas quedó sano) |
 
 Ningún otro valor es válido: el backend no arranca con otro (`APP_ENV: Tiene que ser local, pruebas o prod` en el log) y los dos `compose.deploy.yaml` no levantan si falta.
 

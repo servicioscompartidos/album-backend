@@ -5,18 +5,19 @@ Runbook para poner en marcha y operar los ambientes de **pruebas** y **producci�
 ## 1. Cómo fluye un cambio
 
 ```
- rama feature/*  ──PR──►  dev  ──merge──►  deploy automático a PRUEBAS
-                                   │
-                       PR de dev a main (cuando pruebas está OK)
-                                   ▼
-                                  main  ──merge──►  deploy automático a PRODUCCIÓN
+ dev (se prueba en local)  ──PR──►  main  ──merge──►  deploy a PRUEBAS  ──si queda sano──►  deploy a PRODUCCIÓN
 ```
 
+- **`dev`** es la rama de trabajo. **El CI no corre sobre ella**: se prueba en local (`pnpm dev`, `pnpm test`, `pnpm test:e2e`).
+- **`main`** es la única rama que mira el CI. Pruebas y producción no son ramas: son dos **GitHub Environments** y dos stacks de Portainer por repo, los dos desde `main`.
+
 En cada repo (`album-backend` y `album-frontend`), el workflow `ci-cd`:
-1. En cada PR a `dev` o `main`: corre las pruebas y el build de Docker (sin publicar nada).
-2. En cada merge (push) a `dev` o `main`: un job en el **runner self-hosted** dispara el **webhook de Portainer** del ambiente y espera a que el contenedor nuevo responda:
+1. En cada PR a `main`: corre las pruebas y el build de Docker (sin publicar nada).
+2. En cada merge (push) a `main`: el job `deploy-pruebas` despliega en pruebas; si termina bien, `deploy-prod` despliega **el mismo commit** en producción. Si pruebas falla, producción no se toca. Cada deploy corre en el **runner self-hosted**, dispara el **webhook de Portainer** del ambiente y espera a que el contenedor nuevo responda:
    - Backend: `GET /api/health/live` con un `uptimeSeconds` menor que el tiempo desde el webhook.
    - Frontend: `/version.json` con un `builtAt` posterior al webhook, y después `/api/health/live` a través de nginx (confirma que el proxy llega al backend).
+
+Los pasos del deploy están en `.github/workflows/deploy.yml` (reutilizable, recibe el ambiente); `ci-cd.yml` lo llama dos veces.
 
 Portainer clona el repo y buildea en el servidor: no hay registry de imágenes.
 
@@ -24,12 +25,12 @@ Portainer clona el repo y buildea en el servidor: no hay registry de imágenes.
 
 | Stack de Portainer | Repo | Reference | Servicios |
 |---|---|---|---|
-| `album-backend-pruebas` | `album-backend` | `refs/heads/dev` | `postgres`, `migrator` (corre las migraciones y termina), `backend` |
-| `album-frontend-pruebas` | `album-frontend` | `refs/heads/dev` | `frontend` (nginx) |
+| `album-backend-pruebas` | `album-backend` | `refs/heads/main` | `postgres`, `migrator` (corre las migraciones y termina), `backend` |
+| `album-frontend-pruebas` | `album-frontend` | `refs/heads/main` | `frontend` (nginx) |
 | `album-backend-prod` | `album-backend` | `refs/heads/main` | `postgres`, `migrator`, `backend` |
 | `album-frontend-prod` | `album-frontend` | `refs/heads/main` | `frontend` (nginx) |
 
-- Los cuatro usan el compose path **`compose.deploy.yaml`**. Lo que cambia entre pruebas y producción son las variables del stack.
+- Los cuatro usan la reference `refs/heads/main` y el compose path **`compose.deploy.yaml`**. Lo que cambia entre pruebas y producción son las variables del stack.
 - El stack del backend crea la red `album-<APP_ENV>-net`; el del frontend se une a ella (red externa) y le pasa `/api` a `backend:3000`. **Por eso el stack del backend de un ambiente se crea antes que el del frontend.**
 - Portainer prefija los volúmenes con el nombre del stack: la base (`pgdata`) y las fotos (`uploads`) de pruebas y de producción quedan separadas.
 - PostgreSQL no publica puerto. El backend publica el suyo (lo usa el runner para el health); el frontend publica el puerto por el que entran los usuarios.
@@ -50,22 +51,17 @@ Portainer clona el repo y buildea en el servidor: no hay registry de imágenes.
 
 ### 4.1 Repos de GitHub
 1. Crear los repos `album-backend` y `album-frontend` en GitHub (privados).
-2. En cada carpeta local (ya tienen git con `main` y `dev`):
-   ```bash
-   git remote add origin <url-del-repo>
-   git push -u origin main
-   git push -u origin dev
-   ```
+2. Hecho: `https://github.com/servicioscompartidos/album-backend` y `https://github.com/servicioscompartidos/album-frontend`, con `main` y `dev`.
 
 ### 4.2 Protección de ramas
-En cada repo, Settings → Branches (o Rulesets), para `main` y `dev`:
+En cada repo, Settings → Branches (o Rulesets), para `main` (`dev` no tiene CI: no se le exigen checks):
 - Exigir PR para mergear.
 - Exigir los checks:
   - `album-backend`: `test`, `docker (backend)`, `docker (migrator)`.
   - `album-frontend`: `test`, `docker`.
 
 ### 4.3 Environments de GitHub
-En **cada repo**, Settings → Environments → crear **`pruebas`** y **`prod`** (los nombres tienen que ser exactamente esos: el workflow elige `prod` para `main` y `pruebas` para `dev`).
+En **cada repo**, Settings → Environments → crear **`pruebas`** y **`prod`** (los nombres tienen que ser exactamente esos: son los que usa `ci-cd.yml`).
 
 | Repo | Tipo | Nombre | Valor en `pruebas` | Valor en `prod` |
 |---|---|---|---|---|
@@ -74,9 +70,9 @@ En **cada repo**, Settings → Environments → crear **`pruebas`** y **`prod`**
 | `album-frontend` | Variable | `FRONTEND_URL` | `http://<host>:8181` | `http://<host>:10076` (o el dominio de prod) |
 | ambos | Variable (opcional) | `PORTAINER_TLS_INSECURE` | `false` solo si Portainer tiene certificado válido | ídem |
 
-En el environment **`prod`**, activar *Required reviewers*: cada deploy a producción espera la aprobación de alguien.
+El deploy a producción es automático después de pruebas. Si algún día se quiere un control manual, activar *Required reviewers* en el environment **`prod`**: el deploy a producción esperará la aprobación de alguien.
 
-> El job `deploy` corre en cada push a `dev` o `main` y también con **Run workflow** sobre esas ramas (lo necesita la verificación inicial). Nunca corre en un PR.
+> Los deploys corren en cada push a `main` y con **Run workflow** sobre `main`. **Run workflow** tiene la opción *Desplegar solo en pruebas*, para no tocar producción (sirve en la verificación inicial). Nunca corren en un PR ni sobre `dev`.
 
 ### 4.4 Runner self-hosted
 Un Linux de la red interna que llegue a Portainer y a los puertos publicados de los stacks (puede ser el mismo host de Docker), con `bash`, `curl` y salida HTTPS a `github.com` y `*.actions.githubusercontent.com`.
@@ -101,7 +97,7 @@ Para cada uno de los cuatro stacks de la sección 2, **en este orden: backend de
 ### 4.6 Verificación inicial
 1. Desde el servidor del runner, disparar cada webhook a mano: `curl -k -X POST "<webhook>"`. En Portainer, el stack se redespliega y la imagen (`album-backend:pruebas`, etc.) tiene fecha nueva.
 2. Abrir `<URL del frontend>/estado`: tiene que decir "API en línea" y la base "ok". En pruebas se ve la franja "Ambiente de pruebas".
-3. En GitHub, Actions → `ci-cd` → **Run workflow** sobre `dev` (y después sobre `main`) en cada repo: todos los jobs en verde.
+3. En GitHub, Actions → `ci-cd` → **Run workflow** sobre `main` en cada repo (primero el backend): una vez con *Desplegar solo en pruebas* y, cuando pruebas esté bien, otra sin marcarla. Todos los jobs en verde.
 
 ## 5. Variables de cada stack de Portainer
 
@@ -143,13 +139,14 @@ Los cuatro puertos publicados tienen que ser distintos entre sí si los stacks c
 
 | Acción | Cómo |
 |---|---|
-| Probar un cambio | PR de la rama de trabajo a `dev` → merge → se despliega solo en pruebas. |
-| Pasar a producción | PR de `dev` a `main` → merge → se despliega solo en producción (si el environment `prod` tiene revisores, alguien aprueba el deploy en Actions). |
-| Ver el estado de un deploy | Actions → `ci-cd` → job `deploy`. |
+| Probar un cambio | En `dev`, en local: `pnpm dev`, `pnpm test` (y `pnpm test:e2e` en el frontend). |
+| Publicar | PR de `dev` a `main` (corren `test` y `docker`) → merge → se despliega en pruebas y, si queda sano, en producción. |
+| Desplegar solo en pruebas | Actions → `ci-cd` → **Run workflow** sobre `main` con *Desplegar solo en pruebas*. |
+| Ver el estado de un deploy | Actions → `ci-cd` → jobs `deploy-pruebas` y `deploy-prod`. |
 | Falló el deploy del backend | Portainer → stack → logs de `migrator` (migración rota) y de `backend` (arranque, variables faltantes). |
 | Falló el deploy del frontend | Logs de `frontend`. Si `/version.json` es nuevo pero `/api/health/live` falla, el backend de ese ambiente está caído o la red no existe. |
 | Redesplegar sin cambios | Portainer → stack → **Pull and redeploy** (en Portainer CE el webhook solo redespliega si hay un commit nuevo). |
-| Rollback | `git revert` del commit en la rama del ambiente → el pipeline despliega la versión anterior. Urgente: editar el stack con otra reference (tag o commit) y **Pull and redeploy**. Ojo: un rollback **no deshace migraciones** de base ya aplicadas. |
+| Rollback | `git revert` del commit en `main` → el pipeline despliega la versión anterior. Urgente: editar el stack con otra reference (tag o commit) y **Pull and redeploy**. Ojo: un rollback **no deshace migraciones** de base ya aplicadas. |
 | Rotar un webhook | Regenerarlo en Portainer y actualizar el secreto `PORTAINER_WEBHOOK_URL` del environment. |
 | Cargar datos de prueba | Solo en pruebas: variable `SEED=true` en el stack del backend, **Pull and redeploy**, y volver a `false`. En producción, nunca. |
 
@@ -172,7 +169,7 @@ Las fotos viven en el volumen `uploads` y los datos en `pgdata`. **Borrar el sta
 
 ## 8. Problemas conocidos
 
-- **Portainer CE no redespliega sin commit nuevo:** un "Run workflow" manual sin cambios deja el job `deploy` en rojo por timeout. Es esperado; usar **Pull and redeploy**.
+- **Portainer CE no redespliega sin commit nuevo:** un "Run workflow" manual sin cambios deja el job `deploy-pruebas` en rojo por timeout (y `deploy-prod` no corre). Es esperado; usar **Pull and redeploy**.
 - **Sin `pull_policy: build`** compose reutiliza la imagen vieja. Los compose de album ya lo tienen.
 - **Dos ambientes en el mismo host:** las imágenes llevan el ambiente en el tag (`album-backend:pruebas`, `album-backend:prod`) y las redes en el nombre (`album-pruebas-net`, `album-prod-net`) para no pisarse. Los puertos publicados tienen que ser distintos.
 - **"network album-<ambiente>-net not found"** al crear el stack del frontend: falta crear antes el stack del backend de ese ambiente.

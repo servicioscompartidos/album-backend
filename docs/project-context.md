@@ -99,9 +99,9 @@ Hay tres ambientes. Cada uno tiene su propia base de datos, su carpeta de fotos 
 
 | Ambiente | Rama | Cuándo se despliega | Para qué |
 |---|---|---|---|
-| Local | cualquiera | `pnpm dev` + PostgreSQL en Docker | Desarrollo. |
-| **Pruebas** | `dev` | Automático, al hacer merge a `dev` | Probar cada feature con datos de prueba antes de producción. |
-| **Producción** | `main` | Automático, al hacer merge de `dev` a `main` | El evento real. |
+| Local | `dev` (o cualquiera) | `pnpm dev` + PostgreSQL en Docker | Desarrollo y pruebas de la rama `dev`. **El CI no corre sobre `dev`.** |
+| **Pruebas** | `main` | Automático, al hacer merge a `main` | Primer deploy de cada merge, con su propia base: si falla, no se despliega producción. |
+| **Producción** | `main` | Automático, después de que pruebas quedó sano con el mismo commit | El evento real. |
 
 - **Esquema** (según la guía de despliegue reutilizable de la empresa): GitHub Actions corre las pruebas y el build de Docker en cada PR. Al hacer merge, un job corre en un **runner self-hosted** dentro de la red interna, dispara el **webhook de Portainer** del ambiente y espera a que el contenedor nuevo responda en su health. Portainer clona el repo y buildea en el servidor: no hay registry de imágenes.
 - **Un stack de Portainer por repo y por ambiente:** `album-backend-pruebas`, `album-backend-prod`, `album-frontend-pruebas` y `album-frontend-prod`. Los dos ambientes usan el mismo archivo de compose (`compose.deploy.yaml`), parametrizado con variables (`APP_ENV`, puertos, nombre de la red). Portainer prefija los volúmenes con el nombre del stack, así que la base y las fotos de cada ambiente quedan separadas.

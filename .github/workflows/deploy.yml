@@ -1,0 +1,70 @@
+# Deploy del backend a un ambiente. Lo llama ci-cd.yml, primero con "pruebas" y después con "prod".
+# Dispara el webhook de Portainer del ambiente y espera a que el backend nuevo responda.
+# El secreto y la variable salen del GitHub Environment con el mismo nombre que el ambiente.
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      ambiente:
+        description: pruebas o prod (nombre del GitHub Environment)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy (${{ inputs.ambiente }})
+    runs-on: [self-hosted, portainer]
+    environment: ${{ inputs.ambiente }}
+    concurrency:
+      group: deploy-backend-${{ inputs.ambiente }}
+      cancel-in-progress: false
+    timeout-minutes: 25
+    env:
+      AMBIENTE: ${{ inputs.ambiente }}
+      PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
+      BACKEND_HEALTH_URL: ${{ vars.BACKEND_HEALTH_URL }}
+      PORTAINER_TLS_INSECURE: ${{ vars.PORTAINER_TLS_INSECURE }}
+      HEALTH_TIMEOUT_SECONDS: '900'
+    steps:
+      - name: Validar configuración
+        run: |
+          missing=0
+          [ -z "$PORTAINER_WEBHOOK_URL" ] && { echo "::error::Falta el secreto PORTAINER_WEBHOOK_URL en el environment $AMBIENTE"; missing=1; }
+          [ -z "$BACKEND_HEALTH_URL" ] && { echo "::error::Falta la variable BACKEND_HEALTH_URL en el environment $AMBIENTE"; missing=1; }
+          exit $missing
+
+      - name: Disparar redeploy en Portainer
+        run: |
+          date +%s > "$RUNNER_TEMP/deploy_started_at"
+          tls_opts=""
+          [ "${PORTAINER_TLS_INSECURE:-true}" = "true" ] && tls_opts="--insecure"
+          set +e
+          curl --fail --silent --show-error --max-time 600 $tls_opts -X POST "$PORTAINER_WEBHOOK_URL"
+          rc=$?
+          set -e
+          if [ $rc -eq 28 ]; then
+            echo "::warning::Webhook sin respuesta en 600s; se sigue verificando el health."
+          elif [ $rc -ne 0 ]; then
+            echo "::error::Webhook falló (curl exit $rc)."; exit $rc
+          fi
+
+      - name: Esperar backend nuevo (health)
+        run: |
+          started_at=$(cat "$RUNNER_TEMP/deploy_started_at")
+          deadline=$(( $(date +%s) + HEALTH_TIMEOUT_SECONDS ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            body=$(curl --fail --silent --max-time 10 "$BACKEND_HEALTH_URL" || true)
+            uptime=$(printf '%s' "$body" | grep -o '"uptimeSeconds":[0-9]*' | grep -o '[0-9]*$' || true)
+            elapsed=$(( $(date +%s) - started_at ))
+            if [ -n "$uptime" ] && [ "$uptime" -lt "$elapsed" ]; then
+              echo "Backend nuevo vivo en $AMBIENTE (uptime ${uptime}s, deploy hace ${elapsed}s)."; exit 0
+            fi
+            echo "Esperando... (uptime='${uptime:-sin respuesta}', ${elapsed}s)"
+            sleep 15
+          done
+          echo "::error::El backend de $AMBIENTE no quedó vivo en ${HEALTH_TIMEOUT_SECONDS}s. Revisar logs de migrator y backend en Portainer."
+          exit 1
