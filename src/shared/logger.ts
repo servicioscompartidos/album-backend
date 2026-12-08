@@ -8,9 +8,11 @@ import { env } from '../config/env.js';
 const redactPaths = [
     'req.headers.authorization',
     'req.headers.cookie',
+    'req.headers["x-device-token"]',
     'res.headers["set-cookie"]',
     'headers.authorization',
     'headers.cookie',
+    'headers["x-device-token"]',
     'headers["set-cookie"]',
     'password',
     '*.password',

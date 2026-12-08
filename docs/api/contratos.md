@@ -470,3 +470,283 @@ curl -i http://localhost:3000/api/auth/me
 # Logout: 200 y Set-Cookie con Max-Age=0
 curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:3000/api/auth/logout
 ```
+
+---
+
+## Fase 4: registro del invitado
+
+Pantalla: **`/`** (registro del invitado con nombre e identidad; con el teléfono ya registrado, más adelante, el listado de álbumes). Además, la base de todo lo que el participante hace en los eventos (feature 2). Módulo: `core` (`src/modules/core/participant-routes.ts`).
+
+El invitado se registra **una sola vez** en la raíz. El token que recibe es **del contacto, no de un evento**: con él entra a todos los eventos. Si lo pierde (borró los datos del navegador, cambió de teléfono), se vuelve a registrar con la misma identidad y recupera el mismo contacto.
+
+### El token de dispositivo: header `X-Device-Token`
+
+| Acuerdo | Valor |
+|---|---|
+| Qué es | 32 bytes aleatorios en base64url (**43 caracteres** `[A-Za-z0-9_-]`). Es opaco para el frontend. |
+| Cuándo se recibe | **Solo** en la respuesta de `POST /api/participantes/registro` (`data.token`). No hay otra forma de volver a verlo: el servidor guarda únicamente su SHA-256. |
+| Dónde lo guarda el frontend | En el almacenamiento del navegador (por ejemplo `localStorage`), para que sobreviva a recargas y cortes de señal. |
+| Cómo viaja | En el header **`X-Device-Token: <token>`** de cada request del participante. **No es una cookie** (no se mezcla con la cookie `album_admin` del Admin). Axios lo agrega en la instancia única si lo tiene guardado. |
+| Vencimiento | No vence. Un contacto puede tener varios tokens válidos a la vez (uno por teléfono o por cada vez que se registró). |
+| Cuándo deja de servir | Si se borra el contacto (fase 5): sus sesiones se borran con él y el token responde `401`. Desactivar un contacto **no** invalida el token (el estado solo cuenta para los sorteos). |
+| Logs | El header se redacta en los logs del backend (`[REDACTED]`). |
+
+### La identidad
+
+- Número de identidad de Honduras: 13 dígitos, formato **`0000-0000-00000`** (4-4-5).
+- Se acepta con o sin guiones (cada guion, si viene, tiene que estar en su lugar) y con espacios alrededor. Se guarda, se compara y se devuelve **siempre con guiones**: `"0801199704643"`, `"0801-1997-04643"` y `" 0801-1997-04643 "` son el mismo contacto, `"0801-1997-04643"`.
+- Cualquier otra cosa da `400` con `path: "identidad"`: 12 o 14 dígitos, letras, guiones en otro lugar (`"080-11997-04643"`), espacios en el medio, o un valor que no es texto.
+- El esquema es el mismo que va a usar la gestión de contactos del Admin (fase 5).
+
+Esquemas zod (copiados textual de `src/modules/core/validators.ts`):
+
+```ts
+import { z } from 'zod';
+
+export const IDENTIDAD_MESSAGE = 'Escribí una identidad válida (0000-0000-00000).';
+export const NAME_MESSAGE = 'Escribí tu nombre.';
+
+/**
+ * Identidad de Honduras (13 dígitos, 4-4-5). Acepta los 13 dígitos con o sin guiones en su lugar
+ * (y espacios alrededor) y la transforma a la forma con guiones, que es como se guarda y se compara:
+ * "0801199704643", "0801-1997-04643" y " 0801-1997-04643 " → "0801-1997-04643".
+ */
+export const identidadSchema = z
+    .string({ message: IDENTIDAD_MESSAGE })
+    .trim()
+    .regex(/^\d{4}-?\d{4}-?\d{5}$/, { message: IDENTIDAD_MESSAGE })
+    .transform((value) => {
+        const digits = value.replaceAll('-', '');
+        return `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8)}`;
+    });
+
+/** Nombre de un contacto: sin espacios en los extremos, entre 2 y 100 caracteres. */
+export const contactNameSchema = z
+    .string({ message: NAME_MESSAGE })
+    .trim()
+    .min(2, { message: NAME_MESSAGE })
+    .max(100, { message: NAME_MESSAGE });
+
+/** Body de POST /api/participantes/registro */
+export const registroBodySchema = z.object(
+    {
+        name: contactNameSchema,
+        identidad: identidadSchema
+    },
+    { message: 'Enviá tu nombre y tu identidad.' }
+);
+export type RegistroBody = z.infer<typeof registroBodySchema>;
+
+/** El participante registrado (un contacto). `identidad` siempre con guiones. */
+export const participanteSchema = z.object({
+    id: z.uuid(),
+    name: z.string(),
+    identidad: z.string().regex(/^\d{4}-\d{4}-\d{5}$/)
+});
+export type Participante = z.infer<typeof participanteSchema>;
+
+/** `data` de POST /api/participantes/registro */
+export const registroDataSchema = z.object({
+    participante: participanteSchema,
+    /** Token del dispositivo. Se devuelve solo acá: el frontend lo guarda y lo manda en `X-Device-Token`. */
+    token: z.string().min(1)
+});
+export type RegistroData = z.infer<typeof registroDataSchema>;
+
+/** `data` de GET /api/participantes/me */
+export const participanteMeDataSchema = z.object({
+    participante: participanteSchema
+});
+export type ParticipanteMeData = z.infer<typeof participanteMeDataSchema>;
+```
+
+Nota para el formulario: como `registroBodySchema` transforma la identidad, en React Hook Form el valor que llega al `onSubmit` ya viene con guiones. Se puede mandar así o tal cual lo escribió la persona: el backend normaliza igual.
+
+### `POST /api/participantes/registro`
+
+- **Acceso:** público (no hace falta token; si viene `X-Device-Token`, se ignora).
+- **Qué hace:** busca el contacto por la identidad normalizada.
+  - Si **no existe**, lo crea (origen `registro`, estado `activo`) y responde **`201`**.
+  - Si **ya existe**, lo reutiliza y responde **`200`**. **Conserva el nombre guardado**: el `name` del body no pisa el existente, y la respuesta trae el nombre guardado (el frontend tiene que mostrar ese, no el que escribió la persona).
+  - En los dos casos crea una **sesión de dispositivo nueva** y devuelve su token. Los tokens anteriores del mismo contacto siguen sirviendo.
+  - Un contacto `desactivado` se registra igual (el estado solo cuenta para los sorteos).
+  - Dos registros simultáneos con la misma identidad nueva crean **un solo** contacto (uno responde `201` y el otro `200`, o los dos `200` si ya existía); ninguno falla.
+- **Body:** `registroBodySchema`.
+- **Éxito:** `201` (contacto nuevo) o `200` (contacto existente), `data: RegistroData`. Mismo `title` en los dos; cambia el `message`.
+
+Contacto nuevo:
+
+```http
+HTTP/1.1 201 Created
+x-request-id: 4f3c2a1e-9b7d-4c1a-8e2f-0a1b2c3d4e5f
+```
+```json
+{
+  "statusCode": 201,
+  "title": "Registro listo",
+  "message": "Te registraste correctamente.",
+  "success": true,
+  "data": {
+    "participante": {
+      "id": "6a1f0c3e-2b4d-4e8f-9a7c-1d2e3f4a5b6c",
+      "name": "María López",
+      "identidad": "0801-1997-04643"
+    },
+    "token": "q3V9mXr2LkT8wZp0Yb4NcHd6Js1Ue7Gf5Ai2Ro9Ql8M"
+  }
+}
+```
+
+Contacto existente (misma identidad, escrita sin guiones y con otro nombre: vuelve el nombre guardado y un token nuevo):
+
+```http
+HTTP/1.1 200 OK
+x-request-id: 4f3c2a1e-9b7d-4c1a-8e2f-0a1b2c3d4e5f
+```
+```json
+{
+  "statusCode": 200,
+  "title": "Registro listo",
+  "message": "Recuperamos tu registro.",
+  "success": true,
+  "data": {
+    "participante": {
+      "id": "6a1f0c3e-2b4d-4e8f-9a7c-1d2e3f4a5b6c",
+      "name": "María López",
+      "identidad": "0801-1997-04643"
+    },
+    "token": "Zx8Wq1Ev2Rb3Tn4Ym5Uh6Ij7Ok8Pl9As0Dd1Ff2Gg3h"
+  }
+}
+```
+
+- **Errores:**
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Falta el nombre o la identidad, no son texto, el nombre tiene menos de 2 o más de 100 caracteres (después del `trim`) o la identidad no tiene el formato. | `[{ path, message }]` con `path` = `"name"` (message `Escribí tu nombre.`) y/o `"identidad"` (message `Escribí una identidad válida (0000-0000-00000).`). Si el body no es un objeto (o no hay body): un solo elemento con `path: ""` y message `Enviá tu nombre y tu identidad.`. |
+| 429 | `Demasiados intentos` | `Esperá un minuto y volvé a probar.` | Se pasó el límite de registros por IP (ver abajo). | `null` |
+
+  Más los comunes (400 `Solicitud inválida` por JSON roto, 413, 500).
+
+- **Límite:** **20 registros por minuto por IP** (`req.ip`; detrás de nginx sale de `X-Forwarded-For`). Cuentan **todos** los intentos: los exitosos y los fallidos (también los `400`). Ventana fija de 60 s desde el primer intento: el 21.º intento dentro de la ventana responde `429` hasta que la ventana termina, con el header `Retry-After` (segundos que faltan). El contador vive en la memoria del proceso. Ojo: en un evento muchos invitados pueden compartir la IP pública del wifi; 20 por minuto es el valor de esta fase y se puede subir si hace falta.
+
+Ejemplo de `400` (nombre de una letra e identidad de 12 dígitos):
+
+```json
+{
+  "message": "Revisa los campos marcados.",
+  "data": [
+    { "path": "name", "message": "Escribí tu nombre." },
+    { "path": "identidad", "message": "Escribí una identidad válida (0000-0000-00000)." }
+  ],
+  "title": "Datos inválidos",
+  "success": false,
+  "statusCode": 400
+}
+```
+
+Ejemplo de `400` sin body:
+
+```json
+{
+  "message": "Revisa los campos marcados.",
+  "data": [{ "path": "", "message": "Enviá tu nombre y tu identidad." }],
+  "title": "Datos inválidos",
+  "success": false,
+  "statusCode": 400
+}
+```
+
+Ejemplo de `429`:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 37
+```
+```json
+{
+  "message": "Esperá un minuto y volvé a probar.",
+  "data": null,
+  "title": "Demasiados intentos",
+  "success": false,
+  "statusCode": 429
+}
+```
+
+- **Tiempo real:** no emite eventos.
+
+### `GET /api/participantes/me`
+
+- **Acceso:** participante (header `X-Device-Token`).
+- **Qué hace:** dice de quién es el token de este teléfono. Además registra el último uso de la sesión (`last_seen_at`). Es lo que usa el frontend al cargar `/` (y los guards de las páginas de eventos) para saber si el teléfono ya está registrado.
+- **Params / query / body:** ninguno.
+- **Éxito:** `200`, `data: ParticipanteMeData`.
+
+```json
+{
+  "statusCode": 200,
+  "title": "Registro activo",
+  "message": "Este teléfono está registrado.",
+  "success": true,
+  "data": {
+    "participante": {
+      "id": "6a1f0c3e-2b4d-4e8f-9a7c-1d2e3f4a5b6c",
+      "name": "María López",
+      "identidad": "0801-1997-04643"
+    }
+  }
+}
+```
+
+- **Errores:**
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 401 | `Registro no encontrado` | `Registrate para continuar.` | No viene el header, viene vacío o con un token que no existe (inventado, mal copiado o de un contacto borrado). | `null` |
+
+```json
+{
+  "message": "Registrate para continuar.",
+  "data": null,
+  "title": "Registro no encontrado",
+  "success": false,
+  "statusCode": 401
+}
+```
+
+  Ante este `401` el frontend borra el token guardado y muestra el formulario de registro (en `/`) o manda a `/?redirect=...` (desde un evento).
+
+- **Tiempo real:** no emite eventos.
+
+### Rutas del participante: `requireParticipant`
+
+Todas las rutas del participante de las features siguientes (listado de álbumes, entrar a un evento, boleto, subida, galería, presentación) pasan por el middleware `requireParticipant` (exportado por `src/modules/core/index.ts`). En el contrato de cada una dice **"Acceso: participante (`X-Device-Token`, `requireParticipant`)"** y vale esto:
+
+- Lee `X-Device-Token`, busca la sesión por el SHA-256 del token **en la base** (el token no está firmado, así que siempre se consulta) y deja al handler el contacto en `req.participante = { id, name, identidad }`.
+- Sin header, con un token que no existe o de un contacto borrado: **`401`** con el mismo cuerpo de `GET /api/participantes/me` (`Registro no encontrado` / `Registrate para continuar.`), sin llegar al handler.
+- No actualiza `last_seen_at` (eso lo hace solo `GET /api/participantes/me`).
+- El frontend, ante un `401` de una ruta del participante, borra el token del teléfono y manda al registro de la raíz (`/?redirect=<la página que se quería abrir>`).
+
+### Datos de prueba
+
+- No hace falta ningún dato previo: cualquier identidad válida crea un contacto nuevo. En desarrollo, por ejemplo, `0801-1997-04643`.
+- En modo mocks (MSW): los mocks guardan los registros en memoria por identidad. `POST` con una identidad nueva responde `201` con el nombre enviado; con una identidad ya registrada (de entrada, `0801-1997-04643` / `María López`) responde `200` con el nombre guardado y un token nuevo. `GET /me` con un token que emitió el mock responde `200` con ese participante; sin token o con uno desconocido, `401`. Como el backend, el 21.º intento de registro en un minuto da `429`.
+
+**Probar a mano** (backend en `localhost:3000`):
+
+```bash
+# Registro nuevo: 201 y token (copialo)
+curl -i -H 'content-type: application/json' \
+  -d '{"name":"María López","identidad":"0801199704643"}' http://localhost:3000/api/participantes/registro
+# Misma identidad, otro formato y otro nombre: 200, mismo id, nombre original y token nuevo
+curl -i -H 'content-type: application/json' \
+  -d '{"name":"Otra","identidad":" 0801-1997-04643 "}' http://localhost:3000/api/participantes/registro
+# Datos inválidos: 400 con path name e identidad
+curl -i -H 'content-type: application/json' -d '{"name":"M","identidad":"080119970464"}' http://localhost:3000/api/participantes/registro
+# Con token: 200
+curl -i -H 'X-Device-Token: <token>' http://localhost:3000/api/participantes/me
+# Sin token o con uno inventado: 401
+curl -i http://localhost:3000/api/participantes/me
+curl -i -H 'X-Device-Token: inventado' http://localhost:3000/api/participantes/me
+```

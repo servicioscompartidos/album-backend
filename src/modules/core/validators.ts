@@ -55,3 +55,61 @@ export const authSessionDataSchema = z.object({
     expiresAt: z.iso.datetime()
 });
 export type AuthSessionData = z.infer<typeof authSessionDataSchema>;
+
+/* ------------------------------- Fase 4: registro del invitado ------------------------------- */
+
+export const IDENTIDAD_MESSAGE = 'Escribí una identidad válida (0000-0000-00000).';
+export const NAME_MESSAGE = 'Escribí tu nombre.';
+
+/**
+ * Identidad de Honduras (13 dígitos, 4-4-5). Acepta los 13 dígitos con o sin guiones en su lugar
+ * (y espacios alrededor) y la transforma a la forma con guiones, que es como se guarda y se compara:
+ * "0801199704643", "0801-1997-04643" y " 0801-1997-04643 " → "0801-1997-04643".
+ */
+export const identidadSchema = z
+    .string({ message: IDENTIDAD_MESSAGE })
+    .trim()
+    .regex(/^\d{4}-?\d{4}-?\d{5}$/, { message: IDENTIDAD_MESSAGE })
+    .transform((value) => {
+        const digits = value.replaceAll('-', '');
+        return `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8)}`;
+    });
+
+/** Nombre de un contacto: sin espacios en los extremos, entre 2 y 100 caracteres. */
+export const contactNameSchema = z
+    .string({ message: NAME_MESSAGE })
+    .trim()
+    .min(2, { message: NAME_MESSAGE })
+    .max(100, { message: NAME_MESSAGE });
+
+/** Body de POST /api/participantes/registro */
+export const registroBodySchema = z.object(
+    {
+        name: contactNameSchema,
+        identidad: identidadSchema
+    },
+    { message: 'Enviá tu nombre y tu identidad.' }
+);
+export type RegistroBody = z.infer<typeof registroBodySchema>;
+
+/** El participante registrado (un contacto). `identidad` siempre con guiones. */
+export const participanteSchema = z.object({
+    id: z.uuid(),
+    name: z.string(),
+    identidad: z.string().regex(/^\d{4}-\d{4}-\d{5}$/)
+});
+export type Participante = z.infer<typeof participanteSchema>;
+
+/** `data` de POST /api/participantes/registro */
+export const registroDataSchema = z.object({
+    participante: participanteSchema,
+    /** Token del dispositivo. Se devuelve solo acá: el frontend lo guarda y lo manda en `X-Device-Token`. */
+    token: z.string().min(1)
+});
+export type RegistroData = z.infer<typeof registroDataSchema>;
+
+/** `data` de GET /api/participantes/me */
+export const participanteMeDataSchema = z.object({
+    participante: participanteSchema
+});
+export type ParticipanteMeData = z.infer<typeof participanteMeDataSchema>;

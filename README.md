@@ -82,6 +82,17 @@ curl -b cookies.txt http://localhost:3000/api/auth/me
 
 Desde el navegador se entra por el frontend (`/admin/login`). La sesión es una cookie `album_admin` firmada de 12 horas (`HttpOnly`, `SameSite=Lax`, `Path=/api`, `Secure` solo detrás de HTTPS). Para volver a crear el admin inicial con otra clave: `docker exec album-backend-postgres psql -U album -d album_dev -c "delete from admin_users"` y reiniciá el servidor. Detalle de los endpoints en [`docs/api/contratos.md`](docs/api/contratos.md) ("Fase 3: autenticación").
 
+### Registro del invitado en local
+
+El participante no tiene usuario ni clave: se registra en `/` con nombre e identidad (`POST /api/participantes/registro`) y recibe un **token de dispositivo** que el frontend guarda y manda en el header `X-Device-Token` (en la base solo queda su SHA-256; en los logs el header sale `[REDACTED]`). Con la base migrada y `pnpm dev` corriendo:
+
+```bash
+curl -i -H 'content-type: application/json' -d '{"name":"María López","identidad":"0801199704643"}' http://localhost:3000/api/participantes/registro
+curl -i -H 'X-Device-Token: <token de la respuesta>' http://localhost:3000/api/participantes/me
+```
+
+El registro está limitado a 20 intentos por minuto por IP. Las rutas del participante se protegen con `requireParticipant` (deja el contacto en `req.participante`). Detalle en [`docs/api/contratos.md`](docs/api/contratos.md) ("Fase 4: registro del invitado").
+
 ### Migraciones
 
 Las tablas se definen con Drizzle en `src/modules/<modulo>/schema.ts` y se reexportan desde `src/db/schema.ts`. Las migraciones generadas quedan en `drizzle/`.
@@ -131,15 +142,16 @@ src/
   db/migrate.ts          aplica las migraciones por programa
   shared/logger.ts       pino + pino-http
   shared/http/           ApiResponse/ApiError, atajos de errores, requestId, 404, errorHandler, validate, send
-  modules/core/          healthcheck, Admin (admin_users, argon2id), sesión por cookie firmada, /api/auth/*, requireAdmin
-                         (y luego contactos, QR, tiempo real)
+  modules/core/          healthcheck, Admin (admin_users, argon2id), sesión por cookie firmada, /api/auth/*, requireAdmin,
+                         contactos y sesiones de dispositivo (contacts, device_sessions), /api/participantes/*, requireParticipant
+                         (y luego gestión de contactos, QR, tiempo real)
   modules/photos/        router vacío (se llena en otras features)
   modules/raffles/       router vacío
 drizzle/                 migraciones generadas
 tests/                   pruebas (vitest + supertest)
 ```
 
-Cada módulo sigue la convención `routes.ts` (HTTP), `service.ts` (reglas de negocio), `repository.ts` (acceso a datos con Drizzle), `schema.ts` (tablas de Drizzle) y `validators.ts` (esquemas zod). Todos los routers se montan bajo `/api`. Un módulo no importa nada de otro módulo, salvo de `core`, y de `core` solo lo que exporta `src/modules/core/index.ts` (por ejemplo, `requireAdmin` para proteger las rutas de gestión: deja el admin en `req.admin`).
+Cada módulo sigue la convención `routes.ts` (HTTP), `service.ts` (reglas de negocio), `repository.ts` (acceso a datos con Drizzle), `schema.ts` (tablas de Drizzle) y `validators.ts` (esquemas zod). Todos los routers se montan bajo `/api`. Un módulo no importa nada de otro módulo, salvo de `core`, y de `core` solo lo que exporta `src/modules/core/index.ts` (por ejemplo, `requireAdmin` para proteger las rutas de gestión, que deja el admin en `req.admin`, y `requireParticipant` para las rutas del participante, que deja el contacto en `req.participante`).
 
 ## Formato de respuesta
 

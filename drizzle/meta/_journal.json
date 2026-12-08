@@ -15,6 +15,13 @@
       "when": 1796767579311,
       "tag": "0001_admin_users",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796770664637,
+      "tag": "0002_contacts_device_sessions",
+      "breakpoints": true
     }
   ]
 }

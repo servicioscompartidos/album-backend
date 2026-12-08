@@ -2,9 +2,13 @@ import { Router } from 'express';
 import { ApiResponse } from '../../shared/http/api-response.js';
 import { send } from '../../shared/http/send.js';
 import { createAuthRouter } from './auth-routes.js';
+import { createParticipantRouter } from './participant-routes.js';
 import { getHealth, getLiveness } from './service.js';
 
-/** Router del módulo Core: health y autenticación. Una instancia nueva por app (el login tiene su propio contador). */
+/**
+ * Router del módulo Core: health, autenticación del Admin y registro del participante.
+ * Una instancia nueva por app (el login y el registro tienen su propio contador).
+ */
 export function createCoreRouter(): Router {
     const coreRouter = Router();
 
@@ -53,6 +57,9 @@ export function createCoreRouter(): Router {
 
     /** /api/auth/* — login, logout y me (contrato: docs/api/contratos.md#fase-3-autenticación). */
     coreRouter.use(createAuthRouter());
+
+    /** /api/participantes/* — registro y me (contrato: docs/api/contratos.md#fase-4-registro-del-invitado). */
+    coreRouter.use(createParticipantRouter());
 
     return coreRouter;
 }

@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 /**
  * Tablas de Drizzle del módulo Core. Se reexportan desde `src/db/schema.ts`
@@ -23,3 +23,54 @@ export const adminUsers = pgTable('admin_users', {
 
 export type AdminUser = typeof adminUsers.$inferSelect;
 export type NewAdminUser = typeof adminUsers.$inferInsert;
+
+/* ------------------------------- Fase 4: contactos y sesiones ------------------------------- */
+
+/** Estado de un contacto. Solo los activos entran en los sorteos (Rifas). */
+export const contactStatus = pgEnum('contact_status', ['activo', 'desactivado']);
+
+/** Cómo llegó el contacto a la lista: registro del invitado en `/`, alta manual del Admin o importación. */
+export const contactOrigin = pgEnum('contact_origin', ['registro', 'manual', 'importacion']);
+
+/**
+ * Contactos: la lista compartida entre módulos (Fotos y Rifas la leen a través del servicio de Core).
+ * `identidad` se guarda siempre normalizada con guiones (`0000-0000-00000`, ver `identidadSchema`) y es única.
+ * `status`, `deactivation_reason` y `deactivated_at` los usan la gestión de contactos (fase 5) y Rifas.
+ */
+export const contacts = pgTable('contacts', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    identidad: text('identidad').notNull().unique(),
+    status: contactStatus('status').notNull().default('activo'),
+    deactivationReason: text('deactivation_reason'),
+    deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
+    origin: contactOrigin('origin').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+        .notNull()
+        .defaultNow()
+        .$onUpdate(() => new Date())
+});
+
+export type Contact = typeof contacts.$inferSelect;
+export type NewContact = typeof contacts.$inferInsert;
+
+/**
+ * Sesiones de dispositivo del participante: una por cada registro en `/` (un contacto puede tener varios teléfonos).
+ * El token nunca se guarda en claro: solo su SHA-256 en hex (`token_hash`). Se borran con el contacto.
+ */
+export const deviceSessions = pgTable(
+    'device_sessions',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        contactId: uuid('contact_id')
+            .notNull()
+            .references(() => contacts.id, { onDelete: 'cascade' }),
+        tokenHash: text('token_hash').notNull().unique(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow()
+    },
+    (table) => [index('device_sessions_contact_id_idx').on(table.contactId)]
+);
+
+export type DeviceSession = typeof deviceSessions.$inferSelect;
