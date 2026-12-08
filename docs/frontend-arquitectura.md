@@ -101,7 +101,7 @@ export const api = Axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-// Token de dispositivo del participante (solo en las rutas de un evento).
+// Token de dispositivo del participante (si el teléfono está registrado).
 api.interceptors.request.use((config) => {
   const token = useParticipantStore.getState().currentToken();
   if (token) config.headers['X-Device-Token'] = token;
@@ -167,7 +167,7 @@ export function useCreateContactMutation() {
 |---|---|---|
 | `auth.store` | No | El Admin logueado (`{ id, username }`), cargado desde `GET /api/auth/me`. La fuente de verdad es la cookie: este store solo evita volver a preguntar en cada navegación. |
 | `modal-unauthorized.store` | No | `isOpen`, `openModalUnauthorized`, `closeModalUnauthorized`. |
-| `participant.store` | Sí (`localStorage`, clave `album-participante`) | Por evento (`slug`): token de dispositivo, nombre, identidad y boleto. Es lo que permite volver a entrar sin escribir nada. |
+| `participant.store` | Sí (`localStorage`, clave `album-participante`) | Del teléfono (no de un evento): token de dispositivo, nombre e identidad, y el boleto de cada evento por `slug`. Es lo que permite volver a entrar a cualquier evento sin escribir nada. |
 
 **Modal 401** (`components/modal-401/`): "Sesión expirada — Tu sesión terminó. Iniciá sesión nuevamente." Al aceptar limpia `auth.store`, cierra el modal y navega a `/admin/login?redirect=<ruta actual>`.
 
@@ -177,8 +177,9 @@ export function useCreateContactMutation() {
 |---|---|---|
 | Login | `/admin/login` | Si ya hay sesión (`ensureQueryData(meOptions())` responde), redirige a `/admin/eventos` (o al `redirect` de la URL). |
 | Admin | `/admin/*`, `/sorteo/$rifaId` (layout `_admin`) | Sin sesión → `redirect({ to: '/admin/login', search: { redirect: location.href } })`. |
-| Evento | `/e/$slug` | Registro (nombre e identidad). Si el teléfono ya está registrado en ese evento, salta al `redirect` o al álbum. |
-| Evento | `/e/$slug/album`, `/boleto`, `/subir`, `/presentacion`, `/f/$photoId` | **Sin registro en ese evento → `redirect({ to: '/e/$slug', search: { redirect: location.href } })`.** Al registrarse vuelve a la página que se quería abrir. |
+| Inicio | `/` | Sin registro: el formulario (nombre e identidad); al registrarse va al `redirect` o se queda en `/` con el listado. Con registro: el listado de álbumes. |
+| Evento | `/e/$slug` | Sin registro → `/`. Con registro: crea o reutiliza el registro en el evento (boleto) y lleva al álbum. |
+| Evento | `/e/$slug/album`, `/boleto`, `/subir`, `/presentacion`, `/f/$photoId` | **Sin registro en el teléfono → `redirect({ to: '/', search: { redirect: location.href } })`.** Al registrarse vuelve a la página que se quería abrir. |
 
 Errores por status:
 
@@ -186,7 +187,7 @@ Errores por status:
 |---|---|
 | 400 (validación) | El formulario pone cada `{ path, message }` en su campo con `setError`. Lo que no es de un campo va a un toast. |
 | 401 en rutas del Admin | Modal "Sesión expirada". |
-| 401 en rutas del evento | El token del teléfono ya no vale: se borra del `participant.store` y se redirige al registro del evento. |
+| 401 en rutas del evento | El token del teléfono ya no vale: se borra del `participant.store` y se redirige al registro (`/`). |
 | 403 | Toast con `title` y `message`. |
 | 404 en un `loader` | `notFound()` → `NotFoundComponent`. |
 | 5xx / sin respuesta | Toast global. |

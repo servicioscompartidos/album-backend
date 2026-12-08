@@ -8,8 +8,8 @@ Crear el esqueleto del backend `album-backend`: un proyecto TypeScript + Express
   1. Esqueleto (esta fase).
   2. Despliegue: ambientes de pruebas y producción.
   3. Autenticación del Admin (pantalla `/admin/login`). No hay rol Operador.
-  4. Contactos (pantalla `/admin/contactos`).
-  5. Importación de contactos.
+  4. Registro del invitado en la raíz (`/`): tabla de contactos (nombre + identidad) y sesión de dispositivo.
+  5. Contactos del Admin (pantalla `/admin/contactos`) e importación.
 - El frontend se arma en paralelo con su propia especificación (`docs/prompts/feature-1-fase-1-esqueleto-frontend.md`).
 - Las fases siguientes van a agregar tablas (usuarios, contactos) y endpoints sobre esta base, así que la estructura tiene que dejar claro dónde va cada cosa.
 - El frontend es otro proyecto (React + TanStack Router y TanStack Query). En desarrollo y en los ambientes desplegados llega a la API por un proxy del mismo origen (Vite o nginx), pero dejá CORS configurado con credenciales para los casos en que se llame desde otro origen.

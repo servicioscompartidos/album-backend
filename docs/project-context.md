@@ -3,7 +3,7 @@
 ## Descripción
 Backend de una plataforma para **eventos internos** de la empresa, con dos módulos independientes que comparten una **lista de contactos**:
 
-- **Fotos** (se construye primero): se entra a un evento con su URL o su QR. Los asistentes se registran con **nombre e identidad**, reciben un boleto y suben fotos, ven la galería, descargan fotos y ven la presentación. **El álbum es en tiempo real.**
+- **Fotos** (se construye primero): los invitados se registran **una sola vez** en la raíz del sitio (`/`) con **nombre e identidad**, y desde ahí ven el listado de álbumes. Se entra a un evento con su URL o su QR; en cada evento reciben un boleto y suben fotos, ven la galería, descargan fotos y ven la presentación. **El álbum es en tiempo real.**
 - **Rifas** (se construye después): un inventario de premios y sorteos entre los contactos del sistema, que son **las mismas personas que se registran en los álbumes** (identificadas por su identidad). Quien gana sale de la lista y no vuelve a participar.
 
 La **lista de contactos** es la pieza que comparten: los contactos que se registran en los eventos de Fotos son los mismos que después participan en las rifas.
@@ -55,7 +55,8 @@ Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a di
 
 | Ruta | Pantalla | Acceso |
 |---|---|---|
-| `/e/$slug` | Registro (inicio del evento) | Público |
+| `/` | Registro del invitado (nombre e identidad); con el teléfono registrado, el listado de álbumes | Público / Participante |
+| `/e/$slug` | Entrada del evento (asigna el boleto y lleva al álbum) | Participante |
 | `/e/$slug/boleto` | Boleto | Participante |
 | `/e/$slug/album` | Álbum en tiempo real | Participante |
 | `/e/$slug/subir` | Subir fotos | Participante |
@@ -124,8 +125,8 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 
 ## Roles
 - **Admin (con login):** es el **único rol de gestión** (no hay Operador). Hace todo: gestiona contactos y eventos (crea los álbumes), modera las fotos (las oculta, las vuelve a mostrar y las elimina), descarga el ZIP y la presentación, y en Rifas crea las rifas, carga el inventario de premios, arma la lista de participantes y los bloques, y **ejecuta los sorteos** desde la pantalla de sorteo.
-- **Participante (registrado en un evento, sin contraseña):** se registra con nombre e identidad y recibe un boleto. Sube fotos, ve la galería, descarga fotos de a una y ve la presentación. **No puede borrar fotos.** Al registrarse queda en la lista de contactos y puede ser incluido en rifas.
-- **Visitante (sin registrarse):** no ve nada del evento. Cualquier página del evento lo lleva al registro (nombre e identidad).
+- **Participante (registrado, sin contraseña):** se registra una vez en `/` con nombre e identidad. En cada evento al que entra recibe un boleto. Sube fotos, ve la galería, descarga fotos de a una y ve la presentación. **No puede borrar fotos.** Al registrarse queda en la lista de contactos y puede ser incluido en rifas.
+- **Visitante (sin registrarse):** no ve nada de los eventos ni el listado de álbumes. Cualquier página de un evento lo lleva al registro de la raíz (`/`).
 
 ## Dominio
 ### Core
@@ -137,8 +138,8 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 
 ### Fotos
 - **Evento:** nombre, descripción, fecha, identificador público para la URL (slug) y fecha de creación. Tiene una URL pública y un QR. Cada evento tiene su álbum de fotos.
-- **Registro en un evento:** une un contacto con un evento y le asigna un **número de boleto** que genera el sistema, consecutivo dentro del evento (#001, #002…). Un contacto tiene a lo sumo un registro por evento. Si se registra dos veces, recibe el mismo boleto.
-- **Sesión de dispositivo:** un token que se genera al registrarse y se guarda en el navegador. Si el participante vuelve a escanear el QR, entra directo. Si el token se pierde, se vuelve a registrar con la misma identidad y recupera su boleto. **Sin registro en ese teléfono no se puede ver nada del evento:** el álbum, el boleto, la subida, la presentación y la foto de un QR redirigen al registro (`/e/$slug`) y, al registrarse, vuelven a la página que se quería abrir.
+- **Registro en un evento:** une un contacto con un evento y le asigna un **número de boleto** que genera el sistema, consecutivo dentro del evento (#001, #002…). Se crea solo la primera vez que un participante registrado entra al evento (sin llenar nada). Un contacto tiene a lo sumo un registro por evento: si vuelve a entrar, recibe el mismo boleto.
+- **Sesión de dispositivo:** un token que se genera al registrarse en `/` y se guarda en el navegador. Es **del contacto, no de un evento**: con el mismo token entra a todos los eventos. Si el participante vuelve a escanear un QR, entra directo. Si el token se pierde, se vuelve a registrar en `/` con la misma identidad y recupera su contacto y sus boletos. **Sin registro en ese teléfono no se puede ver nada:** el listado de álbumes, y en los eventos el álbum, el boleto, la subida, la presentación y la foto de un QR, redirigen al registro (`/?redirect=...`) y, al registrarse, vuelven a la página que se quería abrir.
 - **Foto:** pertenece a un evento y al registro de quien la subió. Tiene su propia URL pública y su propio QR. Guarda el archivo en disco y en la BD su ruta, el nombre del archivo, una **descripción opcional**, la fecha de creación y `hidden_at` (si está oculta).
 
 ### Rifas (módulo independiente)
@@ -160,8 +161,9 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 4. **Acceso del Admin:** login con usuario y contraseña. Todo lo de `/admin` y la pantalla de sorteo piden la sesión del Admin. No hay otros roles de gestión.
 
 ### Fotos
-5. **Inicio = formulario de registro:** se llega con el QR o la URL del evento. Pide solo **Nombre** e **Identidad** (con máscara `0000-0000-00000`), y en el mismo formulario muestra el aviso de privacidad: *"Las fotos que compartas serán visibles para los asistentes del evento."* Crea o reutiliza el contacto, crea el registro con su boleto, muestra el boleto en grande y lleva al álbum. Si el dispositivo ya está registrado en ese evento, salta el formulario.
-6. **Listado de álbumes:** muestra los eventos con su álbum. En qué ruta queda está pendiente.
+5. **Inicio = formulario de registro en la raíz (`/`):** es la ruta principal del sitio, y también adonde redirige cualquier página de un evento si el teléfono no está registrado. Pide solo **Nombre** e **Identidad** (con máscara `0000-0000-00000`), y en el mismo formulario muestra el aviso de privacidad: *"Las fotos que compartas serán visibles para los asistentes de los eventos."* Crea o reutiliza el contacto, genera el token del dispositivo y lleva al `redirect` (la página del evento que se quería abrir) o al listado de álbumes. Si el teléfono ya está registrado, `/` no muestra el formulario: muestra el listado.
+   - **Entrada a un evento (`/e/$slug`, la URL y el QR del evento):** con el teléfono registrado, crea (o reutiliza) el registro en ese evento con su boleto. La primera vez muestra el boleto en grande y lleva al álbum; las siguientes va directo al álbum.
+6. **Listado de álbumes (`/`, con el teléfono registrado):** muestra todos los eventos con su álbum, del más reciente al más viejo. Lo ve cualquier participante registrado; al tocar uno, entra al evento.
 7. **Vista de álbum (tiempo real):** fotos con **infinite scroll**, de la más reciente a la más vieja, sin otros filtros. La API las entrega paginadas, con cursor. Las fotos ocultas solo las ve el Admin.
    - **Tiempo real:** todos los que tienen el álbum abierto reciben al instante las fotos nuevas, las que se ocultan y las que se borran, sin recargar la página. Se ve un indicador **"En vivo"**.
    - **Foto nueva:** si la persona está arriba del todo, la foto aparece al principio de la grilla con una animación corta. Si bajó a ver fotos más viejas, la grilla **no se mueve**: aparece una píldora "↑ 3 fotos nuevas" y, al tocarla, sube y las muestra.
@@ -214,9 +216,7 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 5. (Rifas) El Admin sortea un bloque de 10 premios con una sola tecla, y la animación completa dura menos de 15 segundos.
 
 ## Decisiones pendientes (a definir en cada feature)
-- **Formulario de inicio:** ¿es siempre el de un evento (lo abre su QR o su URL), o también hay uno general en la raíz del sitio?
 - **Nombre distinto para una identidad existente:** ¿se conserva el nombre guardado o se actualiza con el último?
-- **Listado de álbumes:** ¿en qué ruta queda y quién lo ve?
 - **Subidas idempotentes:** que el frontend mande un ID por archivo (UUID) para que un reintento no duplique la foto.
 - **Tecnología del tiempo real:** SSE o WebSocket. Los clientes solo reciben eventos y las acciones van por REST, así que SSE alcanzaría (además trae reconexión y `Last-Event-ID` de serie). Hay que confirmar que el servidor o el proxy (Nginx/IIS) no corten las conexiones largas.
 - **Límites de subida:** tamaño máximo por archivo y formatos permitidos.

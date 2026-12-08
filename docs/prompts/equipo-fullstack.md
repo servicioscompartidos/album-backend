@@ -56,7 +56,7 @@ La arquitectura completa está en `docs/frontend-arquitectura.md`. Lo esencial:
 - Una sola instancia de Axios (`src/features/axios/`) para todo: `baseURL: '/api'`, `withCredentials: true` y el token de dispositivo del participante en `X-Device-Token`. Ningún componente llama a Axios directo: siempre `routes` → `pages` → `queries`/`mutation` → `services` → Axios.
 - Los services devuelven el `data` del `ApiResponse`. Los errores se muestran con los toasts globales de TanStack Query (`title` y `message`), salvo `meta: { showToast: false }`.
 - Los formularios mapean un 400 de validación a los campos con `setError(path, { message })` (un solo helper, `applyValidationErrors`).
-- Un 401 en una ruta del Admin abre el modal "Sesión expirada"; en una ruta del evento, borra el registro del teléfono y manda al registro.
+- Un 401 en una ruta del Admin abre el modal "Sesión expirada"; en una ruta del evento, borra el registro del teléfono y manda al registro de la raíz (`/`).
 - Las query keys viven en los `queryOptions` de `src/queries/<modulo>/`.
 
 ## Definición de terminado de una pantalla
