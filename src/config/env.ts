@@ -7,7 +7,10 @@ import { z } from 'zod';
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 
-/** Ambientes de despliegue: `local` (desarrollo), `pruebas` (rama dev) y `prod` (rama main). */
+/**
+ * Ambientes: `local` (desarrollo), `prod` (servidor, desde la rama main) y `pruebas`
+ * (solo para el ensayo local de compose.deploy.yaml: no hay ambiente de pruebas en el servidor).
+ */
 export const APP_ENVS = ['local', 'pruebas', 'prod'] as const;
 
 const originList = z
