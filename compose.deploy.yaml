@@ -37,10 +37,11 @@ services:
     environment: *backend-env
     volumes:
       - uploads:/app/uploads
-    # El migrator está apagado por ahora (profile "migraciones"): el backend no lo espera.
     depends_on:
       postgres:
         condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
     networks: [app-net]
     # El servidor espera hasta 10 s a que terminen los requests en curso al apagarse.
     stop_grace_period: 15s
@@ -57,14 +58,10 @@ services:
       start_period: 20s
       retries: 3
 
-  # Corre las migraciones (y los seeds si SEED=true) y termina.
-  # APAGADO POR AHORA: con el profile "migraciones" no se levanta en un `compose up` normal
-  # (ni en el deploy de Portainer). Para correrlo a mano en el servidor:
-  #   docker compose -p album-backend-prod -f compose.deploy.yaml --profile migraciones run --rm migrator
-  # Para volver a activarlo en cada deploy: quitar `profiles` y volver a poner en el depends_on
-  # del backend `migrator: { condition: service_completed_successfully }`.
+  # Corre las migraciones (y los seeds si SEED=true) una vez por deploy y termina.
+  # El backend no arranca hasta que termina bien: si falla, ver sus logs en Portainer
+  # (Containers, con los detenidos visibles). Valida las mismas variables que el backend.
   migrator:
-    profiles: [migraciones]
     build:
       context: .
       target: build # stage con dev deps (tsx, drizzle)

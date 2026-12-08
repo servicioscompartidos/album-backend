@@ -54,13 +54,13 @@ Los push que solo cambian `docs/**` o `*.md` no despliegan (`paths-ignore`). Los
 
 | Stack de Portainer | Repo | Reference | Servicios |
 |---|---|---|---|
-| `album-backend-prod` | `album-backend` | `refs/heads/main` | `postgres`, `backend` (y `migrator`, **apagado por ahora**: ver abajo) |
+| `album-backend-prod` | `album-backend` | `refs/heads/main` | `postgres`, `migrator` (corre las migraciones y termina), `backend` |
 | `album-frontend-prod` | `album-frontend` | `refs/heads/main` | `frontend` (nginx) |
 
 - El stack del backend crea la red `album-prod-net`; el del frontend se une a ella (red externa) y le pasa `/api` a `backend:3000`. **Por eso el stack del backend se crea antes que el del frontend.**
 - PostgreSQL no publica puerto. El backend publica el suyo (lo usa el runner para el health); el frontend publica el **10076**, por el que entran los usuarios.
 - Los datos viven en los volúmenes `pgdata` (base) y `uploads` (fotos) del stack del backend.
-- **Migrator apagado por ahora:** el servicio `migrator` tiene el profile `migraciones`, así que el deploy no lo levanta (todavía no hay tablas). Para correrlo a mano en el servidor: `docker compose -p album-backend-prod -f compose.deploy.yaml --profile migraciones run --rm migrator`. Antes de la primera fase con tablas hay que volver a activarlo (instrucciones en el comentario del compose).
+- **Migrator:** corre en cada deploy, antes del backend. Si sale con error, el backend no arranca y el deploy queda en rojo: sus logs están en Portainer → Containers (con los detenidos visibles). Valida las mismas variables que el backend: un `SESSION_SECRET` de menos de 32 caracteres, por ejemplo, lo hace fallar.
 
 ## Puesta en marcha (una sola vez)
 
