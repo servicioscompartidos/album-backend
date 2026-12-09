@@ -17,6 +17,8 @@ Este repo es solo el **backend (API REST)**. El frontend es un proyecto aparte q
 
 La documentación vive solo en `album-backend/docs/`, incluido el registro de contratos de la API (`docs/api/contratos.md`) que comparten los dos repos.
 
+**Roadmap:** las features, sus fases y el estado de cada una están en `docs/roadmap.md`.
+
 ## Arquitectura por módulos
 | Módulo | Qué contiene | Cuándo |
 |---|---|---|
@@ -239,4 +241,4 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 - Cada feature se documenta en `docs/features/[nombre-feature].md`.
 
 ## Features implementadas
-_Ninguna todavía._
+_Ninguna completa todavía. La feature 1 tiene las fases 1 a 4 en producción: ver `docs/roadmap.md`._
