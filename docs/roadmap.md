@@ -8,7 +8,7 @@ Lista de features y fases del proyecto, con su estado. Se actualiza al cerrar ca
 
 **Estados:** ✅ en producción · 🔨 en curso · ⏳ pendiente · 💡 propuesta (las fases se definen al planificar la feature y pueden cambiar)
 
-## Feature 1: Base del proyecto y Core 🔨
+## Feature 1: Base del proyecto y Core ✅
 
 | Fase | Qué incluye | Specs | Estado |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Lista de features y fases del proyecto, con su estado. Se actualiza al cerrar ca
 | 2. Despliegue | Docker, Portainer (stacks `album-backend-prod` y `album-frontend-prod`), CI/CD en GitHub Actions con runner propio, solo producción, migrator en cada deploy. | `feature-1-fase-2-despliegue.md`, `docs/despliegue.md` | ✅ 2026-12-08 |
 | 3. Login del Admin | Tabla de admins y admin inicial, argon2id, sesión en cookie firmada de 12 h, límite de 5 intentos fallidos por minuto, `requireAdmin`. Frontend migrado a la arquitectura del kit (`docs/frontend-arquitectura.md`), `/admin/login`, guard de `/admin` y `/sorteo`, modal "Sesión expirada". | `feature-1-fase-3-auth*.md` | ✅ 2026-12-08 |
 | 4. Registro del invitado | Tablas `contacts` (nombre + identidad única) y `device_sessions`, `POST /api/participantes/registro`, `GET /api/participantes/me`, `requireParticipant`. `/` con el formulario (y el listado con registro), guard de las páginas del evento. Diseño nuevo: foto de la estación, nubes WebGL, tarjeta de vidrio. | `feature-1-fase-4-registro*.md` | ✅ 2026-12-08 |
-| 5. Contactos del Admin | Gestión de contactos (lista, alta, edición, desactivar, eliminar) e importación de Excel o CSV en segundo plano con el avance por SSE. Queda como base: la feature 2 la convierte en participantes por evento. | `feature-1-fase-5-contactos*.md` | 🔨 en `dev` (2026-12-09) |
+| 5. Contactos del Admin | Gestión de contactos (lista, alta, edición, desactivar, eliminar) e importación de Excel o CSV en segundo plano con el avance por SSE. Queda como base: la feature 2 la convierte en participantes por evento. | `feature-1-fase-5-contactos*.md` | ✅ 2026-12-09 |
 
 ## Feature 2: Eventos y participantes 🔨
 
@@ -24,8 +24,8 @@ Cambio de modelo (2026-12-09): el centro es el evento y su lista de participante
 
 | Fase | Qué incluye | Specs | Estado |
 |---|---|---|---|
-| 1. Marca del panel y eventos | Sidebar en azul UNO con el amarillo para el ítem activo, logo oficial y revisión de la paleta del panel. "Contactos" pasa a "Participantes" (`/admin/participantes`), con un switch Activo/Desactivado por fila. Eventos (`/admin/eventos`) en una cuadrícula de tarjetas: crear, editar (lápiz), eliminar, copiar el enlace y QR en PNG o SVG. URL pública `/evento/<slug>`. | `feature-2-fase-1-eventos*.md` | 🔨 en `dev` (2026-12-09) |
-| 2. Participantes del evento | `/admin/participantes` por evento: selector de evento, resumen "X de Y llegaron", alta (modal) e importación por SSE por evento, pasar lista (Marcar presente / Deshacer), excluir del sorteo con motivo, editar a la persona y quitar de la lista. Boleto consecutivo por evento que no se reutiliza. Tabla `event_participants` (migración `0005`); las personas pierden el estado global y se retira `/api/contactos`. En Eventos, "Ver participantes". Incluye el pulido de Eventos y Participantes (skill unslop) y los toasts abajo a la derecha. | `feature-2-fase-2-participantes*.md` | 🔨 en `dev` (2026-12-09) |
+| 1. Marca del panel y eventos | Sidebar en azul UNO con el amarillo para el ítem activo, logo oficial y revisión de la paleta del panel. "Contactos" pasa a "Participantes" (`/admin/participantes`), con un switch Activo/Desactivado por fila. Eventos (`/admin/eventos`) en una cuadrícula de tarjetas: crear, editar (lápiz), eliminar, copiar el enlace y QR en PNG o SVG. URL pública `/evento/<slug>`. | `feature-2-fase-1-eventos*.md` | ✅ 2026-12-09 |
+| 2. Participantes del evento | `/admin/participantes` por evento: selector de evento, resumen "X de Y llegaron", alta (modal) e importación por SSE por evento, pasar lista (Marcar presente / Deshacer), excluir del sorteo con motivo, editar a la persona y quitar de la lista. Boleto consecutivo por evento que no se reutiliza. Tabla `event_participants` (migración `0005`); las personas pierden el estado global y se retira `/api/contactos`. En Eventos, "Ver participantes". Incluye el pulido de Eventos y Participantes (skill unslop) y los toasts abajo a la derecha. | `feature-2-fase-2-participantes*.md` | ✅ 2026-12-09 |
 | 3. Entrada por QR | `/evento/$slug`: sin registro, el formulario y de vuelta; con registro, queda presente con su boleto (pantalla del boleto). Listado de álbumes en `/` con los eventos reales. | — | ⏳ |
 
 ## Feature 3: Fotos 💡
