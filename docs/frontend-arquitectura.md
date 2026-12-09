@@ -178,8 +178,8 @@ export function useCreateContactMutation() {
 | Login | `/admin/login` | Si ya hay sesión (`ensureQueryData(meOptions())` responde), redirige a `/admin/eventos` (o al `redirect` de la URL). |
 | Admin | `/admin/*`, `/sorteo/$rifaId` (layout `_admin`) | Sin sesión → `redirect({ to: '/admin/login', search: { redirect: location.href } })`. |
 | Inicio | `/` | Sin registro: el formulario (nombre e identidad); al registrarse va al `redirect` o se queda en `/` con el listado. Con registro: el listado de álbumes. |
-| Evento | `/e/$slug` | Sin registro → `/`. Con registro: crea o reutiliza el registro en el evento (boleto) y lleva al álbum. |
-| Evento | `/e/$slug/album`, `/boleto`, `/subir`, `/presentacion`, `/f/$photoId` | **Sin registro en el teléfono → `redirect({ to: '/', search: { redirect: location.href } })`.** Al registrarse vuelve a la página que se quería abrir. |
+| Evento | `/evento/$slug` | Sin registro → `/`. Con registro: crea o reutiliza el registro en el evento (boleto) y lleva al álbum. |
+| Evento | `/evento/$slug/album`, `/boleto`, `/subir`, `/presentacion`, `/f/$photoId` | **Sin registro en el teléfono → `redirect({ to: '/', search: { redirect: location.href } })`.** Al registrarse vuelve a la página que se quería abrir. |
 
 Errores por status:
 

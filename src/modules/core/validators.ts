@@ -277,3 +277,99 @@ export const importacionIniciadaDataSchema = z.object({
     importacion: z.object({ id: z.string(), total: z.number().int() })
 });
 export type ImportacionIniciadaData = z.infer<typeof importacionIniciadaDataSchema>;
+
+/* ------------------------------- Feature 2, fase 1: eventos ------------------------------- */
+
+export const EVENT_NAME_MESSAGE = 'Escribí el nombre del evento (3 a 120 caracteres).';
+export const EVENT_DATE_MESSAGE = 'Elegí la fecha del evento.';
+export const EVENT_SLUG_MESSAGE = 'Usá solo minúsculas, números y guiones (3 a 60).';
+export const RESERVED_SLUGS = ['admin', 'api', 'nuevo'] as const;
+
+export const eventNameSchema = z
+    .string({ message: EVENT_NAME_MESSAGE })
+    .trim()
+    .min(3, { message: EVENT_NAME_MESSAGE })
+    .max(120, { message: EVENT_NAME_MESSAGE });
+
+/** Descripción opcional: recortada; vacía se guarda como `null`. */
+export const eventDescriptionSchema = z
+    .string({ message: 'La descripción admite hasta 500 caracteres.' })
+    .trim()
+    .max(500, { message: 'La descripción admite hasta 500 caracteres.' })
+    .transform((value) => (value === '' ? null : value))
+    .nullable();
+
+/** `YYYY-MM-DD` y que sea una fecha real del calendario. */
+export const eventDateSchema = z
+    .string({ message: EVENT_DATE_MESSAGE })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { message: EVENT_DATE_MESSAGE })
+    .refine(
+        (value) => {
+            const [y, m, d] = value.split('-').map(Number) as [number, number, number];
+            const date = new Date(Date.UTC(y, m - 1, d));
+            return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+        },
+        { message: EVENT_DATE_MESSAGE }
+    );
+
+export const eventSlugSchema = z
+    .string({ message: EVENT_SLUG_MESSAGE })
+    .min(3, { message: EVENT_SLUG_MESSAGE })
+    .max(60, { message: EVENT_SLUG_MESSAGE })
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, { message: EVENT_SLUG_MESSAGE })
+    .refine((value) => !(RESERVED_SLUGS as readonly string[]).includes(value), { message: EVENT_SLUG_MESSAGE });
+
+/** Evento en las respuestas del Admin (un solo serializador). */
+export const eventoSchema = z.object({
+    id: z.uuid(),
+    name: z.string(),
+    description: z.string().nullable(),
+    eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    slug: z.string(),
+    url: z.string(),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime()
+});
+export type Evento = z.infer<typeof eventoSchema>;
+
+export const eventoDataSchema = z.object({ evento: eventoSchema });
+export type EventoData = z.infer<typeof eventoDataSchema>;
+
+export const listarEventosDataSchema = z.object({ eventos: z.array(eventoSchema) });
+export type ListarEventosData = z.infer<typeof listarEventosDataSchema>;
+
+export const eventoIdParamsSchema = z.object({ id: z.uuid({ message: 'El id del evento no es válido.' }) });
+
+/** Body de POST /api/eventos */
+export const crearEventoBodySchema = z.object(
+    {
+        name: eventNameSchema,
+        description: eventDescriptionSchema.optional(),
+        eventDate: eventDateSchema,
+        slug: eventSlugSchema.optional()
+    },
+    { message: 'Enviá el nombre y la fecha del evento.' }
+);
+export type CrearEventoBody = z.infer<typeof crearEventoBodySchema>;
+
+/** Body de PATCH /api/eventos/:id (al menos un campo). */
+export const editarEventoBodySchema = z
+    .object(
+        {
+            name: eventNameSchema.optional(),
+            description: eventDescriptionSchema.optional(),
+            eventDate: eventDateSchema.optional(),
+            slug: eventSlugSchema.optional()
+        },
+        { message: 'Enviá al menos un campo para editar.' }
+    )
+    .refine((body) => Object.values(body).some((value) => value !== undefined), {
+        message: 'Enviá al menos un campo para editar.'
+    });
+export type EditarEventoBody = z.infer<typeof editarEventoBodySchema>;
+
+/** Query de GET /api/eventos/:id/qr */
+export const qrQuerySchema = z.object({
+    formato: z.enum(['png', 'svg'], { message: 'El formato debe ser png o svg.' }).default('png')
+});
+export type QrQuery = z.infer<typeof qrQuerySchema>;

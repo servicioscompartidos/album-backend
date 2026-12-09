@@ -16,35 +16,43 @@ Lista de features y fases del proyecto, con su estado. Se actualiza al cerrar ca
 | 2. Despliegue | Docker, Portainer (stacks `album-backend-prod` y `album-frontend-prod`), CI/CD en GitHub Actions con runner propio, solo producción, migrator en cada deploy. | `feature-1-fase-2-despliegue.md`, `docs/despliegue.md` | ✅ 2026-12-08 |
 | 3. Login del Admin | Tabla de admins y admin inicial, argon2id, sesión en cookie firmada de 12 h, límite de 5 intentos fallidos por minuto, `requireAdmin`. Frontend migrado a la arquitectura del kit (`docs/frontend-arquitectura.md`), `/admin/login`, guard de `/admin` y `/sorteo`, modal "Sesión expirada". | `feature-1-fase-3-auth*.md` | ✅ 2026-12-08 |
 | 4. Registro del invitado | Tablas `contacts` (nombre + identidad única) y `device_sessions`, `POST /api/participantes/registro`, `GET /api/participantes/me`, `requireParticipant`. `/` con el formulario (y el listado con registro), guard de las páginas del evento. Diseño nuevo: foto de la estación, nubes WebGL, tarjeta de vidrio. | `feature-1-fase-4-registro*.md` | ✅ 2026-12-08 |
-| 5. Contactos del Admin | Pantalla `/admin/contactos`: lista con resumen, búsqueda y filtros, alta, edición, desactivar y reactivar, eliminar (si no ganó un premio) e importación de Excel o CSV en segundo plano, con el avance por SSE. | `feature-1-fase-5-contactos*.md` | ⏳ |
+| 5. Contactos del Admin | Gestión de contactos (lista, alta, edición, desactivar, eliminar) e importación de Excel o CSV en segundo plano con el avance por SSE. Queda como base: la feature 2 la convierte en participantes por evento. | `feature-1-fase-5-contactos*.md` | 🔨 en `dev` (2026-12-09) |
 
-## Feature 2: Fotos 💡
+## Feature 2: Eventos y participantes 🔨
 
-Depende de la feature 1. Antes de la fase de subida hay que definir el acceso y HTTPS (ver "Decisiones pendientes").
+Cambio de modelo (2026-12-09): el centro es el evento y su lista de participantes (lista de asistencia). Las rifas son de un evento y sortean entre los presentes. Ver "Dominio" en `docs/project-context.md`.
 
-| Fase | Qué incluye | Estado |
-|---|---|---|
-| 1. Eventos | Crear y editar eventos (Admin, `/admin/eventos`), slug y QR del evento. Entrada `/e/$slug`: asigna el boleto la primera vez y lo muestra. Listado de álbumes en `/` con los eventos reales. | 💡 |
-| 2. Subida de fotos | `/e/$slug/subir`: subida en segundo plano con reintentos, subidas idempotentes (ID por archivo), límites de tamaño y formato, descripción opcional. | 💡 |
-| 3. Álbum en tiempo real | `/e/$slug/album` con infinite scroll (cursor), canal de tiempo real (SSE), píldora de fotos nuevas, reconexión. Detalle `/f/$photoId` con su QR y descarga de a una. | 💡 |
-| 4. Moderación y ZIP | `/admin/eventos/$id/fotos`: ocultar, volver a mostrar y eliminar fotos (se reflejan al instante en todos los teléfonos). Descarga del álbum en ZIP. | 💡 |
-| 5. Presentación | `/e/$slug/presentacion`: slideshow de las fotos visibles, que se actualiza en vivo. | 💡 |
+| Fase | Qué incluye | Specs | Estado |
+|---|---|---|---|
+| 1. Marca del panel y eventos | Sidebar en azul UNO con el amarillo para el ítem activo, logo oficial y revisión de la paleta del panel. "Contactos" pasa a "Participantes" (`/admin/participantes`), con un switch Activo/Desactivado por fila. Eventos (`/admin/eventos`) en una cuadrícula de tarjetas: crear, editar (lápiz), eliminar, copiar el enlace y QR en PNG o SVG. URL pública `/evento/<slug>`. | `feature-2-fase-1-eventos*.md` | 🔨 en `dev` (2026-12-09) |
+| 2. Participantes del evento | `/admin/participantes` por evento: invitados (importación y alta, reutilizando la fase 5), pasar lista (presente), excluir del sorteo, quitar de la lista, boleto. Reemplaza la pantalla de contactos y retira el estado global del contacto. | — | ⏳ |
+| 3. Entrada por QR | `/evento/$slug`: sin registro, el formulario y de vuelta; con registro, queda presente con su boleto (pantalla del boleto). Listado de álbumes en `/` con los eventos reales. | — | ⏳ |
 
-## Feature 3: Rifas 💡
+## Feature 3: Fotos 💡
 
-Depende solo de la feature 1 (de los contactos), no de Fotos.
+Depende de la feature 2 (eventos y participantes). Antes de la fase de subida hay que definir el acceso y HTTPS (ver "Decisiones pendientes").
 
 | Fase | Qué incluye | Estado |
 |---|---|---|
-| 1. Rifas e inventario | Crear rifas (`/admin/rifas`) y su inventario de premios (nombre, foto, cantidad, orden). | 💡 |
-| 2. Participantes | Armar la lista de participantes de la rifa desde los contactos (todos, una selección o los registrados en un evento), con número de participante. | 💡 |
-| 3. Bloques | `/admin/rifas/$id/bloques`: agrupar los lugares en bloques y ordenarlos. | 💡 |
-| 4. Sorteo | Sorteo transaccional de un bloque completo (nadie gana dos veces, ningún bloque se sortea dos veces) y pantalla `/sorteo/$rifaId` para proyectar, con la animación de la tómbola. | 💡 |
-| 5. Resultados | Ganadores por bloque con premio y hora, inventario sin sortear. | 💡 |
+| 1. Subida de fotos | `/evento/$slug/subir`: subida en segundo plano con reintentos, subidas idempotentes (ID por archivo), límites de tamaño y formato, descripción opcional. | 💡 |
+| 2. Álbum en tiempo real | `/evento/$slug/album` con infinite scroll (cursor), canal de tiempo real (SSE), píldora de fotos nuevas, reconexión. Detalle `/f/$photoId` con su QR y descarga de a una. | 💡 |
+| 3. Moderación y ZIP | `/admin/eventos/$id/fotos`: ocultar, volver a mostrar y eliminar fotos (se reflejan al instante en todos los teléfonos). Descarga del álbum en ZIP. | 💡 |
+| 4. Presentación | `/evento/$slug/presentacion`: slideshow de las fotos visibles, que se actualiza en vivo. | 💡 |
+
+## Feature 4: Rifas por evento 💡
+
+Depende de la feature 2 (eventos y participantes), no de Fotos.
+
+| Fase | Qué incluye | Estado |
+|---|---|---|
+| 1. Rifas e inventario | Crear rifas dentro de un evento (`/admin/rifas`) y su inventario de premios (nombre, foto, cantidad, orden). | 💡 |
+| 2. Bloques | `/admin/rifas/$id/bloques`: agrupar los lugares en bloques y ordenarlos. Cantidad de elegibles del evento. | 💡 |
+| 3. Sorteo | Sorteo transaccional de un bloque completo entre los presentes del evento (nadie gana dos veces en el evento, ningún bloque se sortea dos veces) y pantalla `/sorteo/$rifaId` con la tómbola (bolas con el número de boleto). | 💡 |
+| 4. Resultados y ganadores | Ganadores por bloque con premio y hora, inventario sin sortear, y ganadores en Participantes (filtro y vista por evento). | 💡 |
 
 ## Pendientes sueltos
 
 - **GitHub (lo hace el usuario):** activar la protección de la rama `main`; borrar los secretos viejos `HEALTH_URL` (en los dos repos) y `WEBHOOK_URL_FRONTEND`, y el environment `prod` del frontend.
-- **Prueba de 50 fotos con infinite scroll:** va con la fase 3 de Fotos.
+- **Prueba de 50 fotos con infinite scroll:** va con la fase 2 de Fotos (feature 3).
 - **Avisos del CI (no frenan nada):** acciones de GitHub que todavía usan Node 20 y `FROM --platform` fijo en el `Dockerfile` del backend.
 - **Decisiones pendientes:** las de `docs/project-context.md`, sobre todo acceso y HTTPS (antes de la subida de fotos) y la tecnología del tiempo real.

@@ -4,6 +4,7 @@ import { send } from '../../shared/http/send.js';
 import { createAuthRouter } from './auth-routes.js';
 import type { ImportManagerOptions } from './contact-import.js';
 import { createContactRouter } from './contact-routes.js';
+import { createEventRouter } from './event-routes.js';
 import { createParticipantRouter } from './participant-routes.js';
 import { getHealth, getLiveness } from './service.js';
 
@@ -65,6 +66,9 @@ export function createCoreRouter(options: { import?: ImportManagerOptions } = {}
 
     /** /api/contactos/* — gestión de contactos e importación del Admin (contrato: docs/api/contratos.md#fase-5-contactos-del-admin). */
     coreRouter.use(createContactRouter(options.import));
+
+    /** /api/eventos/* — eventos del Admin y su QR (contrato: docs/api/contratos.md#feature-2-fase-1-eventos). */
+    coreRouter.use(createEventRouter());
 
     return coreRouter;
 }

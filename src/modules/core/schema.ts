@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, date, index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 /**
  * Tablas de Drizzle del módulo Core. Se reexportan desde `src/db/schema.ts`
@@ -90,3 +90,24 @@ export const deviceSessions = pgTable(
 );
 
 export type DeviceSession = typeof deviceSessions.$inferSelect;
+
+/* ------------------------------- Feature 2, fase 1: eventos ------------------------------- */
+
+/**
+ * Eventos: el centro del sistema (los usan Fotos y Rifas). `event_date` es una fecha sin hora (`YYYY-MM-DD`).
+ * `slug` es único y arma la URL pública `/evento/<slug>`.
+ */
+export const events = pgTable('events', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    description: text('description'),
+    eventDate: date('event_date', { mode: 'string' }).notNull(),
+    slug: text('slug').notNull().unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+        .notNull()
+        .defaultNow()
+        .$onUpdate(() => new Date())
+});
+
+export type EventRow = typeof events.$inferSelect;

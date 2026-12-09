@@ -1161,3 +1161,253 @@ curl -b cookies.txt -H 'content-type: application/json' -d @importacion.json htt
 curl -N -b cookies.txt http://localhost:3000/api/contactos/importaciones/<importacionId>/eventos
 curl -b cookies.txt http://localhost:3000/api/contactos/importaciones/<importacionId>
 ```
+
+---
+
+## Feature 2, fase 1: eventos
+
+Eventos del Admin en Core. Todos los endpoints exigen la **cookie de sesión del Admin** (`requireAdmin`); sin ella, `401 Sesión expirada`, igual que las demás rutas del Admin (en el QR también es JSON). No hay rutas públicas del evento en esta fase.
+
+### Esquemas
+
+Copiados textual de `src/modules/core/validators.ts`.
+
+```ts
+export const EVENT_NAME_MESSAGE = 'Escribí el nombre del evento (3 a 120 caracteres).';
+export const EVENT_DATE_MESSAGE = 'Elegí la fecha del evento.';
+export const EVENT_SLUG_MESSAGE = 'Usá solo minúsculas, números y guiones (3 a 60).';
+export const RESERVED_SLUGS = ['admin', 'api', 'nuevo'] as const;
+
+export const eventNameSchema = z
+    .string({ message: EVENT_NAME_MESSAGE })
+    .trim()
+    .min(3, { message: EVENT_NAME_MESSAGE })
+    .max(120, { message: EVENT_NAME_MESSAGE });
+
+/** Descripción opcional: recortada; vacía se guarda como `null`. */
+export const eventDescriptionSchema = z
+    .string({ message: 'La descripción admite hasta 500 caracteres.' })
+    .trim()
+    .max(500, { message: 'La descripción admite hasta 500 caracteres.' })
+    .transform((value) => (value === '' ? null : value))
+    .nullable();
+
+/** `YYYY-MM-DD` y que sea una fecha real del calendario. */
+export const eventDateSchema = z
+    .string({ message: EVENT_DATE_MESSAGE })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { message: EVENT_DATE_MESSAGE })
+    .refine(/* fecha real del calendario (2026-02-30 es inválida) */, { message: EVENT_DATE_MESSAGE });
+
+export const eventSlugSchema = z
+    .string({ message: EVENT_SLUG_MESSAGE })
+    .min(3, { message: EVENT_SLUG_MESSAGE })
+    .max(60, { message: EVENT_SLUG_MESSAGE })
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, { message: EVENT_SLUG_MESSAGE })
+    .refine((value) => !RESERVED_SLUGS.includes(value), { message: EVENT_SLUG_MESSAGE });
+
+/** Evento en las respuestas del Admin (un solo serializador). Fechas de auditoría en ISO 8601 UTC. */
+export const eventoSchema = z.object({
+    id: z.uuid(),
+    name: z.string(),
+    description: z.string().nullable(),
+    eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), // fecha sin hora, tal cual: "2026-12-20"
+    slug: z.string(),
+    url: z.string(), // PUBLIC_BASE_URL + '/evento/' + slug
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime()
+});
+
+export const eventoDataSchema = z.object({ evento: eventoSchema });
+export const listarEventosDataSchema = z.object({ eventos: z.array(eventoSchema) });
+export const eventoIdParamsSchema = z.object({ id: z.uuid({ message: 'El id del evento no es válido.' }) });
+
+/** Body de POST /api/eventos */
+export const crearEventoBodySchema = z.object(
+    {
+        name: eventNameSchema,
+        description: eventDescriptionSchema.optional(), // "" o null => se guarda null
+        eventDate: eventDateSchema,
+        slug: eventSlugSchema.optional()
+    },
+    { message: 'Enviá el nombre y la fecha del evento.' }
+);
+
+/** Body de PATCH /api/eventos/:id (al menos un campo). */
+export const editarEventoBodySchema = z
+    .object(
+        {
+            name: eventNameSchema.optional(),
+            description: eventDescriptionSchema.optional(),
+            eventDate: eventDateSchema.optional(),
+            slug: eventSlugSchema.optional()
+        },
+        { message: 'Enviá al menos un campo para editar.' }
+    )
+    .refine((body) => Object.values(body).some((value) => value !== undefined), {
+        message: 'Enviá al menos un campo para editar.'
+    });
+
+/** Query de GET /api/eventos/:id/qr */
+export const qrQuerySchema = z.object({
+    formato: z.enum(['png', 'svg'], { message: 'El formato debe ser png o svg.' }).default('png')
+});
+```
+
+Ejemplo de `Evento` (así viene siempre):
+
+```json
+{
+  "id": "0b1f6c1e-5d0e-4a53-9a43-3d1d8f0f6a11",
+  "name": "Fiesta de Fin de Año 2026",
+  "description": null,
+  "eventDate": "2026-12-20",
+  "slug": "fiesta-de-fin-de-ano-2026",
+  "url": "http://localhost:5173/evento/fiesta-de-fin-de-ano-2026",
+  "createdAt": "2026-12-09T15:04:05.123Z",
+  "updatedAt": "2026-12-09T15:04:05.123Z"
+}
+```
+
+### El slug y la `url`
+
+- `url = PUBLIC_BASE_URL + '/evento/' + slug` (sin doble barra si `PUBLIC_BASE_URL` termina en `/`). El frontend la muestra tal cual, no la arma.
+- **Slug automático** (si `POST` no manda `slug`), a partir de `name`: `normalize('NFD')` y se quitan las marcas de tilde (la `ñ` queda `n`), minúsculas, todo lo que no sea `[a-z0-9]` pasa a `-`, guiones colapsados y sin guion en los extremos, recortado a 60. Ejemplo: `"Fiesta de Fin de Año 2026"` -> `fiesta-de-fin-de-ano-2026`.
+  - Si el resultado tiene menos de 3 caracteres o es una palabra reservada, se le antepone `evento-` (`"Admin"` -> `evento-admin`).
+  - Si ya existe, se prueba `-2`, `-3`... (el sufijo cabe dentro de los 60). Sin carreras: dos `POST` en paralelo con el mismo nombre dan dos eventos con slugs distintos, nunca un `500`.
+- **Slug explícito repetido:** `409` (ver `POST`). Reservados (`admin`, `api`, `nuevo`) y formatos inválidos: `400` con `path: "slug"`.
+- **Cambiar el slug cambia la URL**: los QR impresos antes dejan de funcionar (el `PATCH` avisa con `warnings`).
+
+### `GET /api/eventos`
+
+- Todos los eventos, del más reciente al más viejo (`eventDate` desc, después `createdAt` desc). Sin paginación.
+- **Éxito:** `200`, `title: "Eventos"`, `message: "Lista de eventos."`, `data: { eventos: Evento[] }` (vacío: `{ "eventos": [] }`).
+
+### `POST /api/eventos`
+
+- **Body:** `crearEventoBodySchema`. **Éxito:** `201`, `title: "Evento creado"`, `message: "Evento creado."`, `data: { evento }`.
+
+```json
+{
+  "statusCode": 201,
+  "title": "Evento creado",
+  "message": "Evento creado.",
+  "success": true,
+  "data": {
+    "evento": {
+      "id": "0b1f6c1e-5d0e-4a53-9a43-3d1d8f0f6a11",
+      "name": "Fiesta de Fin de Año 2026",
+      "description": null,
+      "eventDate": "2026-12-20",
+      "slug": "fiesta-de-fin-de-ano-2026",
+      "url": "http://localhost:5173/evento/fiesta-de-fin-de-ano-2026",
+      "createdAt": "2026-12-09T15:04:05.123Z",
+      "updatedAt": "2026-12-09T15:04:05.123Z"
+    }
+  }
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Nombre corto/largo (`name`), descripción de más de 500 (`description`), fecha inválida o ausente (`eventDate`), slug inválido o reservado (`slug`), body que no es un objeto (`path: ""`, `Enviá el nombre y la fecha del evento.`). | `[{ path: "name" \| "description" \| "eventDate" \| "slug" \| "", message }]` |
+| 401 | `Sesión expirada` | `Tu sesión terminó. Iniciá sesión nuevamente.` | Sin cookie de Admin válida. | `null` |
+| 409 | `Slug repetido` | `Ya hay un evento con esa dirección. Elegí otra.` | El `slug` explícito ya lo usa otro evento. | `{ "path": ["slug"] }` (el frontend lo pone como error del campo `slug`) |
+
+```json
+{
+  "message": "Ya hay un evento con esa dirección. Elegí otra.",
+  "data": { "path": ["slug"] },
+  "title": "Slug repetido",
+  "success": false,
+  "statusCode": 409
+}
+```
+
+```json
+{
+  "message": "Revisa los campos marcados.",
+  "data": [
+    { "path": "name", "message": "Escribí el nombre del evento (3 a 120 caracteres)." },
+    { "path": "eventDate", "message": "Elegí la fecha del evento." }
+  ],
+  "title": "Datos inválidos",
+  "success": false,
+  "statusCode": 400
+}
+```
+
+### `GET /api/eventos/:id`
+
+- **Params:** `eventoIdParamsSchema`. **Éxito:** `200`, `title: "Evento"`, `message: "Detalle del evento."`, `data: { evento }`.
+- **Errores:** `400 Datos inválidos` (`path: "id"`, `El id del evento no es válido.`), `401`, y:
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 404 | `Evento no encontrado` | `Puede que lo hayan eliminado. Actualizá la lista.` | No existe un evento con ese id. | `null` |
+
+```json
+{
+  "message": "Puede que lo hayan eliminado. Actualizá la lista.",
+  "data": null,
+  "title": "Evento no encontrado",
+  "success": false,
+  "statusCode": 404
+}
+```
+
+### `PATCH /api/eventos/:id`
+
+- **Params:** `eventoIdParamsSchema`. **Body:** `editarEventoBodySchema` (al menos un campo; el que no viene no cambia; `description: ""` o `null` la deja en `null`).
+- **Éxito:** `200`, `title: "Evento actualizado"`, `message: "Evento actualizado."`, `data: { evento }` (ya actualizado). **Solo si el slug cambió** el `ApiResponse` trae además:
+
+```json
+{
+  "statusCode": 200,
+  "title": "Evento actualizado",
+  "message": "Evento actualizado.",
+  "success": true,
+  "data": { "evento": { "...": "..." } },
+  "warnings": ["La dirección del evento cambió: los QR impresos antes dejan de funcionar."]
+}
+```
+
+  Si el body trae el mismo slug que ya tiene, no hay `warnings`. Sin cambio de slug, la clave `warnings` no aparece.
+- **Errores:** `400 Datos inválidos` (id inválido `path: "id"`; campos como en `POST`; body vacío o sin campos: `path: ""`, `Enviá al menos un campo para editar.`), `401`, `404 Evento no encontrado` (igual que arriba), `409 Slug repetido` (el slug es de **otro** evento; `data: { path: ["slug"] }`).
+
+### `DELETE /api/eventos/:id`
+
+- **Params:** `eventoIdParamsSchema`. **Éxito:** `200`, `title: "Evento eliminado"`, `message: "Evento eliminado."`, `data: null`.
+- **Errores:** `400` (id inválido), `401`, `404 Evento no encontrado` y:
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 409 | `No se puede eliminar` | `El evento ya tiene participantes, fotos o rifas.` | La base rechaza el borrado por una clave foránea (a futuro: participantes, fotos, rifas). | `null` |
+
+### `GET /api/eventos/:id/qr?formato=png|svg`
+
+- **Excepción a la convención: la respuesta de éxito NO es `ApiResponse`**, es el archivo binario. El frontend lo descarga con `responseType: 'blob'` (o con un `<a href download>` hacia la URL, que lleva la cookie).
+- **Params:** `eventoIdParamsSchema`. **Query:** `qrQuerySchema` (`formato` por defecto `png`).
+- Codifica la `url` del evento. PNG de 1024 px, margen 2, corrección de errores `M`, negro sobre blanco. Se genera en el momento (nada en disco).
+- **Éxito:** `200` con los headers:
+
+| `formato` | `Content-Type` | `Content-Disposition` | `Cache-Control` |
+|---|---|---|---|
+| `png` (default) | `image/png` | `attachment; filename="qr-<slug>.png"` | `no-store` |
+| `svg` | `image/svg+xml` | `attachment; filename="qr-<slug>.svg"` | `no-store` |
+
+- **Errores (JSON `ApiError`, como siempre):** `401 Sesión expirada`; `400 Datos inválidos` con `path: "formato"` (`El formato debe ser png o svg.`) o `path: "id"`; `404 Evento no encontrado`. Con `responseType: 'blob'`, en un error el `data` llega como `Blob` con ese JSON: hay que leerlo con `await blob.text()` y `JSON.parse`.
+
+### Datos de prueba y modo mocks
+
+El Admin de desarrollo sale de `ADMIN_INITIAL_USERNAME` / `ADMIN_INITIAL_PASSWORD` del `.env` del backend. Login: `POST /api/auth/login` guarda la cookie.
+
+```bash
+curl -c cookies.txt -H 'content-type: application/json' -d '{"username":"<ADMIN_INITIAL_USERNAME>","password":"<ADMIN_INITIAL_PASSWORD>"}' http://localhost:3000/api/auth/login
+curl -b cookies.txt http://localhost:3000/api/eventos
+curl -b cookies.txt -H 'content-type: application/json' -d '{"name":"Fiesta de Fin de Año 2026","eventDate":"2026-12-20"}' http://localhost:3000/api/eventos
+curl -b cookies.txt http://localhost:3000/api/eventos/<id>
+curl -b cookies.txt -X PATCH -H 'content-type: application/json' -d '{"slug":"fiesta-2026"}' http://localhost:3000/api/eventos/<id>
+curl -b cookies.txt -X DELETE http://localhost:3000/api/eventos/<id>
+curl -b cookies.txt -o qr.png "http://localhost:3000/api/eventos/<id>/qr"
+curl -b cookies.txt -OJ "http://localhost:3000/api/eventos/<id>/qr?formato=svg"
+```

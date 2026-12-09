@@ -29,6 +29,13 @@
       "when": 1796830950403,
       "tag": "0003_contacts_gestion",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796846276687,
+      "tag": "0004_events",
+      "breakpoints": true
     }
   ]
 }

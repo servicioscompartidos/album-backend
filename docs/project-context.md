@@ -1,12 +1,13 @@
 # Contexto del proyecto: album-backend
 
 ## Descripción
-Backend de una plataforma para **eventos internos** de la empresa, con dos módulos independientes que comparten una **lista de contactos**:
+Backend de una plataforma para **eventos internos** de la empresa. El centro es el **evento** y su **lista de participantes** (la lista de asistencia), y sobre eso funcionan dos módulos:
 
-- **Fotos** (se construye primero): los invitados se registran **una sola vez** en la raíz del sitio (`/`) con **nombre e identidad**, y desde ahí ven el listado de álbumes. Se entra a un evento con su URL o su QR; en cada evento reciben un boleto y suben fotos, ven la galería, descargan fotos y ven la presentación. **El álbum es en tiempo real.**
-- **Rifas** (se construye después): un inventario de premios y sorteos entre los contactos del sistema, que son **las mismas personas que se registran en los álbumes** (identificadas por su identidad). Quien gana sale de la lista y no vuelve a participar.
+- **Eventos y participantes** (en Core): el Admin crea el evento y carga la lista de invitados (importación o alta manual). Durante el evento **pasa lista** y marca a los presentes; quien escanea el QR del evento y llena el formulario queda presente solo.
+- **Fotos:** los invitados se registran **una sola vez** en la raíz del sitio (`/`) con **nombre e identidad**, y desde ahí ven el listado de álbumes. Se entra a un evento con su URL o su QR; en cada evento reciben un boleto y suben fotos, ven la galería, descargan fotos y ven la presentación. **El álbum es en tiempo real.**
+- **Rifas:** cada rifa es **de un evento**: un inventario de premios y sorteos entre los **presentes** de ese evento. Quien gana no vuelve a ganar en ese evento (en otro evento sí puede).
 
-La **lista de contactos** es la pieza que comparten: los contactos que se registran en los eventos de Fotos son los mismos que después participan en las rifas.
+La **persona** (nombre e identidad, única en todo el sistema) se guarda una sola vez y se reutiliza entre eventos: quien se registra en un álbum es la misma persona que figura en la lista del evento y que entra en sus rifas.
 
 Este repo es solo el **backend (API REST)**. El frontend es un proyecto aparte que consume esta API.
 
@@ -22,13 +23,13 @@ La documentación vive solo en `album-backend/docs/`, incluido el registro de co
 ## Arquitectura por módulos
 | Módulo | Qué contiene | Cuándo |
 |---|---|---|
-| **Core** | Lista de contactos, usuario Admin, autenticación, generación de QR, canal de tiempo real. | Primero |
-| **Fotos** | Eventos, registro con boleto, sesión de dispositivo, fotos, subida, moderación, descarga y ZIP, presentación, álbum en tiempo real. | Primero |
-| **Rifas** | Rifas, inventario de premios, lista de participantes de cada rifa, sorteos y ganadores. | Después |
+| **Core** | Personas (contactos), usuario Admin, autenticación, sesión de dispositivo, **eventos** (slug y QR) y **participantes del evento** (invitados, presentes, excluidos del sorteo, boleto), generación de QR, canal de tiempo real (SSE). | Primero |
+| **Fotos** | Fotos de un evento, subida, moderación, descarga y ZIP, presentación, álbum en tiempo real. | Después de eventos y participantes |
+| **Rifas** | Rifas de un evento, inventario de premios, bloques, sorteos y ganadores. | Después |
 
 **Reglas:**
-- Fotos y Rifas dependen solo de Core. **Fotos y Rifas no dependen entre sí:** una rifa no necesita un evento, y un evento no necesita una rifa.
-- Lo único que comparten son los **contactos**. Se leen siempre a través del servicio de Core, nunca desde las tablas de otro módulo.
+- Fotos y Rifas dependen solo de Core. **Fotos y Rifas no dependen entre sí.** Los eventos y sus participantes viven en Core porque los usan los dos.
+- Lo que comparten (personas, eventos y participantes del evento) se lee siempre a través del servicio de Core, nunca desde las tablas de otro módulo.
 - Estructura sugerida: `src/modules/core`, `src/modules/photos` y `src/modules/raffles`, cada uno con sus rutas, servicios, repositorios y migraciones.
 
 ## Stack
@@ -44,7 +45,7 @@ La documentación vive solo en `album-backend/docs/`, incluido el registro de co
 | Pruebas | `vitest` y `supertest`, contra una base PostgreSQL de prueba. |
 | Almacenamiento de imágenes | Disco local del servidor (carpeta configurable por variable de entorno) |
 | Autenticación | Admin: login con usuario y contraseña. Participantes de eventos: registro sin contraseña y token de sesión del dispositivo. |
-| Tiempo real | Canal en Core (SSE o WebSocket, ver "Decisiones pendientes"). Lo usa el álbum (fotos nuevas, ocultas y borradas) y, si hace falta, la pantalla de sorteo. |
+| Tiempo real | Canal en Core por **SSE** (helper en `src/shared/http/sse.ts`, lo estrenó la importación de la feature 1, fase 5). Lo usa la importación y lo van a usar el álbum (fotos nuevas, ocultas y borradas) y, si hace falta, la pantalla de sorteo. Falta confirmar que el álbum no necesite WebSocket (ver "Decisiones pendientes"). |
 
 Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a disco), `qrcode` para los QR, `archiver` para el ZIP (en streaming), `argon2` para el hash de contraseñas, sesión del Admin en una cookie `httpOnly` de **12 horas** (`Secure` solo cuando el sitio tenga HTTPS: hoy producción es HTTP y el navegador no guardaría la cookie). **La sesión vive solo en la cookie, firmada con `SESSION_SECRET`** (sin tabla de sesiones): vale hasta que vence; "Cerrar sesión" la borra del navegador, pero una cookie ya emitida no se puede revocar desde el servidor (para invalidarlas todas, se cambia `SESSION_SECRET`) y logs con `pino`.
 
@@ -58,16 +59,16 @@ Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a di
 | Ruta | Pantalla | Acceso |
 |---|---|---|
 | `/` | Registro del invitado (nombre e identidad); con el teléfono registrado, el listado de álbumes | Público / Participante |
-| `/e/$slug` | Entrada del evento (asigna el boleto y lleva al álbum) | Participante |
-| `/e/$slug/boleto` | Boleto | Participante |
-| `/e/$slug/album` | Álbum en tiempo real | Participante |
-| `/e/$slug/subir` | Subir fotos | Participante |
-| `/e/$slug/presentacion` | Presentación | Participante |
+| `/evento/$slug` | Entrada del evento (asigna el boleto y lleva al álbum) | Participante |
+| `/evento/$slug/boleto` | Boleto | Participante |
+| `/evento/$slug/album` | Álbum en tiempo real | Participante |
+| `/evento/$slug/subir` | Subir fotos | Participante |
+| `/evento/$slug/presentacion` | Presentación | Participante |
 | `/f/$photoId` | Foto (destino del QR de la foto) | Participante del evento de la foto |
 | `/admin/login` | Login del Admin | Público |
 | `/admin/eventos`, `/admin/eventos/$id/fotos` | Eventos y moderación de fotos | Admin |
-| `/admin/contactos` | Contactos | Admin |
-| `/admin/rifas`, `/admin/rifas/$id/bloques` | Rifas, inventario y bloques | Admin |
+| `/admin/participantes` | Participantes de un evento (se elige el evento): invitados, presentes, pasar lista, excluidos y, con Rifas, ganadores | Admin |
+| `/admin/rifas`, `/admin/rifas/$id/bloques` | Rifas de un evento, inventario y bloques | Admin |
 | `/sorteo/$rifaId` | Pantalla de sorteo | Admin |
 - React Hook Form, para los formularios (con `zod` vía `@hookform/resolvers`, usando los mismos esquemas que valida la API).
 - Tailwind CSS.
@@ -86,15 +87,15 @@ Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a di
 | `--input` | `borde-control` | #7A8793 |
 | `--ring` | `azul-acento` | #0087CC |
 | `--radius` | `radius-md` | 10px (los botones se ajustan a píldora con `rounded-full` en sus variantes) |
-| `--sidebar` (panel admin) | `noche` / `azul-uno` | #101820 / #002E6D |
+| `--sidebar` (panel admin) | `azul-uno`, con `amarillo` para el ítem activo (texto `azul-uno` sobre amarillo) | #002E6D / #FFD100 |
 
-  - **Componentes previstos:** `Button`, `Input`, `Form` (React Hook Form), `Card`, `Badge`, `Dialog`, `AlertDialog` (confirmaciones: eliminar, reactivar a un ganador), `Sheet` (menús y "mover premio" en móvil), `Table` + **Data Table** (TanStack Table, para contactos y moderación), `Tabs` / `ToggleGroup` (filtros), `Skeleton` (carga del álbum), `Progress` (subidas), `Sonner` (avisos como "3 fotos compartidas"), `DropdownMenu` y `Sidebar` (panel admin).
+  - **Componentes previstos:** `Button`, `Input`, `Form` (React Hook Form), `Card`, `Badge`, `Dialog`, `AlertDialog` (confirmaciones: eliminar, quitar de la lista), `Sheet` (menús y "mover premio" en móvil), `Table` (participantes y moderación; la paginación y los filtros son del servidor), `Tabs` / `ToggleGroup` (filtros), `Skeleton` (carga del álbum), `Progress` (subidas), `Sonner` (avisos como "3 fotos compartidas"), `DropdownMenu` y `Sidebar` (panel admin).
   - **No se usa** un `Button` amarillo con texto blanco ni `azul-acento` como fondo con texto blanco: no cumplen el contraste mínimo (ver el sistema de diseño).
   - La tómbola, la revelación de ganadores y la grilla masonry son componentes propios, no de shadcn.
-- Diseño: sistema de diseño basado en el Brandbook UNO (https://claude.ai/artifact/A9Ug7h9PUZXrR9ZNKkQxkK). Mockups: `docs/design/mockup.html` (álbum) y `docs/design/sorteo-bloques.html` (rifas: bloques, contactos y pantalla de sorteo).
+- Diseño: sistema de diseño basado en el Brandbook UNO (https://claude.ai/artifact/A9Ug7h9PUZXrR9ZNKkQxkK). Mockups: `docs/design/mockup.html` (álbum) y `docs/design/sorteo-bloques.html` (rifas: bloques, contactos y pantalla de sorteo; su vista "Contactos" es la base visual de Participantes).
 - **Todo es responsive, mobile first.** Los participantes entran desde el celular (QR), así que el diseño base es para 390px y se amplía para tablet (≥720px) y escritorio (≥1100px):
   - **Álbum:** 2 columnas de fotos en móvil, 3 en tablet y 4 en escritorio. En móvil, el botón "Subir fotos" queda fijo abajo, junto con el progreso de las subidas en curso. "Subir fotos" ofrece "Tomar foto" y "Elegir de la galería".
-  - **Admin (fotos, bloques y contactos):** las tablas pasan a tarjetas en móvil. Como arrastrar y soltar no funciona en pantallas táctiles, los premios también se mueven **tocándolos** y eligiendo el bloque de destino en una lista.
+  - **Admin (fotos, bloques y participantes):** pasar lista se hace desde el celular, con la búsqueda y un botón "Presente" grande por persona. las tablas pasan a tarjetas en móvil. Como arrastrar y soltar no funciona en pantallas táctiles, los premios también se mueven **tocándolos** y eligiendo el bloque de destino en una lista.
   - **Pantalla de sorteo:** en un proyector o una pantalla de 900px o más conserva el layout de 1920×1080, escalado. Por debajo de 900px pasa a un layout apilado (el bloque actual con la tómbola y el botón fijo abajo, los bloques en un carrusel horizontal y los ganadores debajo), y la revelación 1 a 1 se acomoda a una columna.
   - Controles táctiles de al menos 44px.
 
@@ -126,45 +127,52 @@ Cada fase la implementa un **equipo de agentes** (agent teams de Claude Code): e
 Sin contraseña para los participantes, sin app que descargar y sin pasos extra. Si se cae la señal no se pierde nada.
 
 ## Roles
-- **Admin (con login):** es el **único rol de gestión** (no hay Operador). Hace todo: gestiona contactos y eventos (crea los álbumes), modera las fotos (las oculta, las vuelve a mostrar y las elimina), descarga el ZIP y la presentación, y en Rifas crea las rifas, carga el inventario de premios, arma la lista de participantes y los bloques, y **ejecuta los sorteos** desde la pantalla de sorteo.
-- **Participante (registrado, sin contraseña):** se registra una vez en `/` con nombre e identidad. En cada evento al que entra recibe un boleto. Sube fotos, ve la galería, descarga fotos de a una y ve la presentación. **No puede borrar fotos.** Al registrarse queda en la lista de contactos y puede ser incluido en rifas.
+- **Admin (con login):** es el **único rol de gestión** (no hay Operador). Hace todo: crea los eventos (y sus álbumes), carga la lista de participantes de cada evento y **pasa lista**, modera las fotos (las oculta, las vuelve a mostrar y las elimina), descarga el ZIP y la presentación, y en Rifas crea las rifas de un evento, carga el inventario de premios y los bloques, y **ejecuta los sorteos** desde la pantalla de sorteo.
+- **Participante (registrado, sin contraseña):** se registra una vez en `/` con nombre e identidad. Al entrar a un evento (URL o QR) queda en la lista de ese evento como **presente** y recibe su boleto. Sube fotos, ve la galería, descarga fotos de a una y ve la presentación. **No puede borrar fotos.** Como presente, entra en las rifas de ese evento.
 - **Visitante (sin registrarse):** no ve nada de los eventos ni el listado de álbumes. Cualquier página de un evento lo lleva al registro de la raíz (`/`).
 
 ## Dominio
 ### Core
-- **Contacto:** una persona (empleado, invitado o proveedor). Tiene nombre e **identidad, única en todo el sistema**. La identidad es el número de identidad de Honduras, de 13 dígitos con el formato **`0801-1997-04643`** (4-4-5). Se acepta con o sin guiones y se guarda normalizada con guiones; la unicidad se compara sobre esa forma. No se pide correo. Además tiene la fecha de alta y su origen (registro en un evento, alta manual o importación). Es la lista que se reutiliza entre módulos.
-  - **Estado:** `activo` o `desactivado`, con el **motivo** y la fecha: "ganó [premio] en [rifa / bloque]" o "desactivado manualmente". Solo los contactos activos entran en los sorteos. El Admin puede desactivar y reactivar a mano.
-  - Si alguien se registra en un evento con una identidad que ya existe, se reutiliza el mismo contacto: no se duplica. Así, quien se registra en un álbum es el mismo contacto que después entra en los sorteos.
+- **Persona (contacto):** una persona (empleado, invitado o proveedor). Tiene nombre e **identidad, única en todo el sistema**. La identidad es el número de identidad de Honduras, de 13 dígitos con el formato **`0801-1997-04643`** (4-4-5). Se acepta con o sin guiones y se guarda normalizada con guiones; la unicidad se compara sobre esa forma. No se pide correo. Además tiene la fecha de alta y su origen (registro, alta manual o importación). **Se guarda una sola vez y se reutiliza en todos los eventos**, pero no tiene pantalla propia: el Admin la ve a través de la lista de cada evento.
+  - Si alguien se registra o se importa con una identidad que ya existe, se reutiliza la misma persona: no se duplica.
   - Si el nombre llega distinto, se conserva el existente (ver "Decisiones pendientes").
-- **Usuario Admin:** usuario y contraseña (hash). No es un contacto. El primero se crea con las variables `ADMIN_INITIAL_USERNAME` y `ADMIN_INITIAL_PASSWORD`.
+  - **No tiene estado global.** Lo que antes era "activo/desactivado" del contacto pasa a ser **por evento** (ver "Participante del evento"). Las columnas `status`, `deactivation_*` de `contacts` (feature 1, fase 5) se retiran en la feature 2, fase 2.
+- **Usuario Admin:** usuario y contraseña (hash). No es una persona de los eventos. El primero se crea con las variables `ADMIN_INITIAL_USERNAME` y `ADMIN_INITIAL_PASSWORD`.
+- **Evento:** nombre, descripción, fecha, identificador público para la URL (slug) y fecha de creación. Tiene una URL pública y un QR. Cada evento tiene su lista de participantes, su álbum de fotos y sus rifas.
+- **Participante del evento (lista de asistencia):** une una persona con un evento. Una persona está a lo sumo una vez en la lista de cada evento.
+  - **Boleto:** número consecutivo dentro del evento (#001, #002…), asignado cuando la persona entra a la lista (por importación, alta manual o QR). Es el mismo número que se ve en las bolas de la tómbola.
+  - **Asistencia:** `invitado` (cargado por el Admin, todavía no llegó) o `presente` (con la fecha y hora y quién lo marcó: el Admin al pasar lista o la persona al entrar con el QR). El Admin puede desmarcar a un presente.
+  - **Excluido del sorteo:** el Admin puede excluir a alguien de las rifas **de ese evento**, con un motivo, y volver a incluirlo. No afecta otros eventos.
+  - **Ganador:** si ganó en alguna rifa del evento (lo escribe el sorteo, feature de Rifas). No vuelve a ganar en ese evento; en otros eventos sí puede.
+  - **Elegible para las rifas del evento:** presente, no excluido y sin premio en ese evento.
+- **Sesión de dispositivo:** un token que se genera al registrarse en `/` y se guarda en el navegador. Es **del contacto, no de un evento**: con el mismo token entra a todos los eventos. Si el participante vuelve a escanear un QR, entra directo. Si el token se pierde, se vuelve a registrar en `/` con la misma identidad y recupera su contacto y sus boletos. **Sin registro en ese teléfono no se puede ver nada:** el listado de álbumes, y en los eventos el álbum, el boleto, la subida, la presentación y la foto de un QR, redirigen al registro (`/?redirect=...`) y, al registrarse, vuelven a la página que se quería abrir.
 
 ### Fotos
-- **Evento:** nombre, descripción, fecha, identificador público para la URL (slug) y fecha de creación. Tiene una URL pública y un QR. Cada evento tiene su álbum de fotos.
-- **Registro en un evento:** une un contacto con un evento y le asigna un **número de boleto** que genera el sistema, consecutivo dentro del evento (#001, #002…). Se crea solo la primera vez que un participante registrado entra al evento (sin llenar nada). Un contacto tiene a lo sumo un registro por evento: si vuelve a entrar, recibe el mismo boleto.
-- **Sesión de dispositivo:** un token que se genera al registrarse en `/` y se guarda en el navegador. Es **del contacto, no de un evento**: con el mismo token entra a todos los eventos. Si el participante vuelve a escanear un QR, entra directo. Si el token se pierde, se vuelve a registrar en `/` con la misma identidad y recupera su contacto y sus boletos. **Sin registro en ese teléfono no se puede ver nada:** el listado de álbumes, y en los eventos el álbum, el boleto, la subida, la presentación y la foto de un QR, redirigen al registro (`/?redirect=...`) y, al registrarse, vuelven a la página que se quería abrir.
-- **Foto:** pertenece a un evento y al registro de quien la subió. Tiene su propia URL pública y su propio QR. Guarda el archivo en disco y en la BD su ruta, el nombre del archivo, una **descripción opcional**, la fecha de creación y `hidden_at` (si está oculta).
+- **Foto:** pertenece a un evento y al participante del evento que la subió. Tiene su propia URL pública y su propio QR. Guarda el archivo en disco y en la BD su ruta, el nombre del archivo, una **descripción opcional**, la fecha de creación y `hidden_at` (si está oculta).
 
-### Rifas (módulo independiente)
-- **Rifa:** nombre, descripción opcional, fecha y estado (`borrador`, `abierta` o `cerrada`). No depende de ningún evento.
+### Rifas
+- **Rifa:** pertenece a **un evento**. Nombre, descripción opcional, fecha y estado (`borrador`, `abierta` o `cerrada`). Un evento puede tener varias rifas.
 - **Premio (inventario):** pertenece a una rifa. Tiene nombre, foto opcional, cantidad y **orden** dentro del inventario. Cada unidad de un premio es un **lugar** que se sortea por separado: "Audífonos ×8" son 8 lugares.
 - **Bloque:** pertenece a una rifa. Es un grupo ordenado de lugares (por ejemplo 10 de 50) que **se sortea completo de una sola vez**. Tiene su posición en la secuencia de la rifa y un estado (`pendiente` o `sorteado`). Un bloque sorteado queda bloqueado: no se le pueden mover premios ni cambiar de lugar.
-- **Participante de la rifa:** un contacto incluido en la lista de esa rifa, con su **número de participante** (consecutivo dentro de la rifa, #001, #002…, es el que se ve en las bolas de la tómbola). Es elegible mientras el contacto esté **activo**.
-- **Ganador:** el lugar (premio), el bloque, el contacto y la fecha y hora del sorteo.
+- **Participantes de la rifa:** no hay una lista aparte: son los **participantes elegibles del evento** (presentes, no excluidos y sin premio en el evento) en el momento de sortear. La bola de la tómbola muestra su **número de boleto**.
+- **Ganador:** el lugar (premio), el bloque, el participante del evento y la fecha y hora del sorteo. Un participante gana a lo sumo un premio por evento (restricción única en la base).
 
 ## Funcionalidades
 ### Core
-1. **Lista de contactos (Admin):**
-   - Ver la lista con un resumen (total, activos, desactivados y desactivados por ganar), buscar por nombre, identidad o número, y filtrar por Todos, Activos o Desactivados.
-   - Agregar, editar, importar y eliminar contactos. La identidad es única y se valida su formato (`0000-0000-00000`). No se puede eliminar un contacto que tiene un premio asignado, para no perder el historial.
-   - **Desactivar y reactivar** a mano. Cada contacto desactivado muestra su motivo. Para reactivar a alguien que ya ganó, se pide confirmación.
-   - Los registros de los eventos agregan contactos solos.
+1. **Participantes del evento (Admin, `/admin/participantes`):** la lista de asistencia de un evento. Se entra eligiendo el evento.
+   - **Antes del evento, cargar a los invitados:** importar Excel o CSV (en segundo plano, con barra de avance por SSE) o agregar a mano (nombre e identidad, formato `0000-0000-00000`). Si la persona ya existe en el sistema, se suma a la lista del evento; solo se saltea si ya estaba en esa lista.
+   - **Durante el evento, pasar lista:** buscar por nombre, identidad o boleto y marcar **Presente** (y desmarcar). Quien entra con el QR del evento y llena el formulario queda presente solo.
+   - Ver la lista con un resumen (invitados, presentes, excluidos y, con Rifas, ganadores) y filtrar por Todos, Invitados, Presentes, Excluidos y Ganadores.
+   - **Excluir del sorteo** a alguien de ese evento, con un motivo, y volver a incluirlo.
+   - Editar el nombre o la identidad de una persona, y **quitarla de la lista** del evento (no se puede si ganó un premio en ese evento, para no perder el historial).
+   - **Ganadores (con Rifas):** en la lista, cada ganador muestra su premio, la rifa y el bloque; y hay una vista de ganadores del evento.
 2. **QR:** el backend genera los QR del evento y de cada foto, y se pueden descargar para imprimir. **Un QR funciona mientras exista lo que apunta**, sin horario. Si ya no existe, la URL responde con un "ya no está disponible" claro.
 3. **Tiempo real:** un canal que empuja cambios a los clientes conectados.
 4. **Acceso del Admin:** login con usuario y contraseña. Todo lo de `/admin` y la pantalla de sorteo piden la sesión del Admin. No hay otros roles de gestión.
 
 ### Fotos
 5. **Inicio = formulario de registro en la raíz (`/`):** es la ruta principal del sitio, y también adonde redirige cualquier página de un evento si el teléfono no está registrado. Pide solo **Nombre** e **Identidad** (con máscara `0000-0000-00000`), y en el mismo formulario muestra el aviso de privacidad: *"Las fotos que compartas serán visibles para los asistentes de los eventos."* Crea o reutiliza el contacto, genera el token del dispositivo y lleva al `redirect` (la página del evento que se quería abrir) o al listado de álbumes. Si el teléfono ya está registrado, `/` no muestra el formulario: muestra el listado.
-   - **Entrada a un evento (`/e/$slug`, la URL y el QR del evento):** con el teléfono registrado, crea (o reutiliza) el registro en ese evento con su boleto. La primera vez muestra el boleto en grande y lleva al álbum; las siguientes va directo al álbum.
+   - **Entrada a un evento (`/evento/$slug`, la URL y el QR del evento):** sin registro en el teléfono, primero el formulario de `/` y después vuelve al evento. Con el teléfono registrado, suma a la persona a la lista del evento (o la reconoce si estaba invitada) y la marca **presente**, con su boleto. La primera vez muestra el boleto en grande y lleva al álbum; las siguientes va directo al álbum.
 6. **Listado de álbumes (`/`, con el teléfono registrado):** muestra todos los eventos con su álbum, del más reciente al más viejo. Lo ve cualquier participante registrado; al tocar uno, entra al evento.
 7. **Vista de álbum (tiempo real):** fotos con **infinite scroll**, de la más reciente a la más vieja, sin otros filtros. La API las entrega paginadas, con cursor. Las fotos ocultas solo las ve el Admin.
    - **Tiempo real:** todos los que tienen el álbum abierto reciben al instante las fotos nuevas, las que se ocultan y las que se borran, sin recargar la página. Se ve un indicador **"En vivo"**.
@@ -183,8 +191,8 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 11. **Presentación:** la API entrega las fotos visibles, ordenadas, para el slideshow.
 
 ### Rifas
-12. **Crear la rifa (Admin):** nombre, fecha e **inventario de premios** (nombre, foto, cantidad), reordenable.
-13. **Armar la lista de participantes (Admin):** elegir contactos de la lista general (todos, una selección o los registrados en un evento). Cada contacto entra una sola vez por rifa y recibe su número de participante.
+12. **Crear la rifa (Admin):** dentro de un evento: nombre, fecha e **inventario de premios** (nombre, foto, cantidad), reordenable.
+13. **Participantes de la rifa:** no se arma una lista: entran los elegibles del evento (presentes, no excluidos y sin premio en el evento). La pantalla muestra cuántos son en cada momento.
 14. **Administrar bloques (Admin):**
     - **Dividir automáticamente:** se indica el tamaño del bloque (por defecto 10) y el sistema reparte en bloques todos los lugares **que todavía no se sortearon**, siguiendo el orden del inventario. Los bloques ya sorteados no se tocan.
     - Mover lugares entre bloques arrastrándolos, crear bloques vacíos, eliminar bloques pendientes (sus premios vuelven a "Sin asignar") y reordenar la secuencia de bloques.
@@ -194,7 +202,7 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
     - Resumen: total de premios, bloques, bloques sorteados, premios sin asignar y participantes elegibles. Avisa si un bloque tiene más premios que participantes elegibles.
 15. **Sortear un bloque (Admin):**
     - El Admin elige el bloque (por defecto el siguiente pendiente) y presiona **SORTEAR BLOQUE**.
-    - El **backend**, en **una sola transacción**, elige al azar (con `crypto.randomInt`, nunca en el frontend) **N participantes elegibles distintos** (N = lugares del bloque), le asigna a cada uno un lugar del bloque, **desactiva su contacto** (motivo: el premio, la rifa y el bloque, así salen de todos los sorteos siguientes) y marca el bloque como `sorteado`. El resultado completo se guarda **antes** de que empiece la animación.
+    - El **backend**, en **una sola transacción**, elige al azar (con `crypto.randomInt`, nunca en el frontend) **N participantes elegibles distintos** (N = lugares del bloque), le asigna a cada uno un lugar del bloque (queda como **ganador en ese evento**, así sale de los sorteos siguientes del evento) y marca el bloque como `sorteado`. El resultado completo se guarda **antes** de que empiece la animación.
     - Si hay menos participantes elegibles que lugares en el bloque, el sorteo no se ejecuta y avisa.
     - Un bloque se sortea una sola vez. Dos clicks seguidos o dos pantallas abiertas no pueden sortear el mismo bloque dos veces (bloqueo de fila o una condición de estado en el `UPDATE`).
 16. **Pantalla de sorteo (para proyectar):** pantalla completa (1920×1080, se adapta a 1280×720) con la marca UNO:
@@ -214,7 +222,7 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 1. Alguien de 60 años, con un teléfono viejo y poca señal, se registra y sube fotos sin pedir ayuda.
 2. Si se cae internet 2 minutos no se pierde nada: las fotos se reintentan solas y el registro queda guardado en el teléfono.
 3. Una foto subida aparece en los teléfonos que tienen el álbum abierto en menos de 2 segundos, sin recargar.
-4. (Rifas) Un mismo contacto nunca gana dos veces en la misma rifa, un bloque nunca se sortea dos veces y nunca se asignan más premios que los del inventario.
+4. (Rifas) Una misma persona nunca gana dos veces en el mismo evento, solo ganan presentes, un bloque nunca se sortea dos veces y nunca se asignan más premios que los del inventario.
 5. (Rifas) El Admin sortea un bloque de 10 premios con una sola tecla, y la animación completa dura menos de 15 segundos.
 
 ## Decisiones pendientes (a definir en cada feature)
@@ -241,4 +249,4 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 - Cada feature se documenta en `docs/features/[nombre-feature].md`.
 
 ## Features implementadas
-_Ninguna completa todavía. La feature 1 tiene las fases 1 a 4 en producción: ver `docs/roadmap.md`._
+_Ninguna documentada todavía. La feature 1 tiene las fases 1 a 4 en producción y la 5 en `dev`: ver `docs/roadmap.md`._
