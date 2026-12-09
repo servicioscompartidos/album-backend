@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { env } from '../../config/env.js';
 import type { ApiError } from '../../shared/http/api-response.js';
 import { conflict, notFound } from '../../shared/http/errors.js';
-import { pgErrorCode, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from './contact-repository.js';
+import { pgErrorCode, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from './pg-errors.js';
 import { deleteEventById, findEventById, insertEvent, listEvents, updateEventFields } from './event-repository.js';
 import type { EventRow } from './schema.js';
 import { RESERVED_SLUGS, type CrearEventoBody, type EditarEventoBody, type Evento } from './validators.js';

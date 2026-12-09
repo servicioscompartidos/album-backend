@@ -1,0 +1,202 @@
+import type { ApiError } from '../../shared/http/api-response.js';
+import { conflict, notFound } from '../../shared/http/errors.js';
+import { findEventById } from './event-repository.js';
+import {
+    addManualParticipant,
+    countContactEvents,
+    EventGoneError,
+    findContactByIdentidad,
+    findParticipant,
+    listParticipants,
+    removeParticipant,
+    setAttendance,
+    setExclusion,
+    summarizeParticipants,
+    updateContactFields,
+    type ParticipantWithContact
+} from './event-participant-repository.js';
+import { pgErrorCode, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from './pg-errors.js';
+import type {
+    AgregarParticipanteBody,
+    AsistenciaBody,
+    EditarParticipanteBody,
+    ExclusionBody,
+    ListarParticipantesData,
+    ListarParticipantesQuery,
+    ParticipanteEvento
+} from './validators.js';
+
+/** Único serializador del participante del evento para las respuestas del Admin (fechas en ISO). */
+export function toParticipante({ participant, contact }: ParticipantWithContact): ParticipanteEvento {
+    const excluded = participant.excludedAt !== null && participant.excludedReason !== null;
+    return {
+        id: participant.id,
+        boleto: participant.ticketNumber,
+        persona: { id: contact.id, name: contact.name, identidad: contact.identidad },
+        asistencia: participant.attendance,
+        presenteEn: participant.presentAt?.toISOString() ?? null,
+        presentePor: participant.presentBy,
+        excluido: excluded,
+        exclusion:
+            participant.excludedAt !== null && participant.excludedReason !== null
+                ? { motivo: participant.excludedReason, fecha: participant.excludedAt.toISOString() }
+                : null,
+        agregadoPor: participant.addedVia,
+        createdAt: participant.createdAt.toISOString()
+    };
+}
+
+export function eventNotFound(): ApiError<null> {
+    return notFound({ title: 'Evento no encontrado', message: 'Puede que lo hayan eliminado. Actualizá la lista.' });
+}
+
+function participantNotFound(): ApiError<null> {
+    return notFound({
+        title: 'Participante no encontrado',
+        message: 'Puede que lo hayan quitado de la lista. Actualizá la lista.'
+    });
+}
+
+/** `12` → `#012`. */
+export function formatTicket(ticket: number): string {
+    return `#${String(ticket).padStart(3, '0')}`;
+}
+
+/** Falla con 404 si el evento no existe. */
+export async function ensureEvent(eventId: string): Promise<void> {
+    if ((await findEventById(eventId)) === null) throw eventNotFound();
+}
+
+async function requireParticipant(eventId: string, participantId: string): Promise<ParticipantWithContact> {
+    const found = await findParticipant(eventId, participantId);
+    if (found === null) {
+        await ensureEvent(eventId);
+        throw participantNotFound();
+    }
+    return found;
+}
+
+/** 409 de identidad repetida: `data.path` le dice al frontend en qué campo mostrarlo. */
+async function identidadRepetida(identidad: string): Promise<ApiError<{ path: string[] }>> {
+    const existing = await findContactByIdentidad(identidad);
+    const who = existing === null ? 'otra persona' : existing.name;
+    return conflict({
+        title: 'Identidad repetida',
+        message: `Ya hay una persona con esa identidad: ${who}.`,
+        data: { path: ['identidad'] }
+    });
+}
+
+export async function listarParticipantes(
+    eventId: string,
+    query: ListarParticipantesQuery
+): Promise<ListarParticipantesData> {
+    await ensureEvent(eventId);
+    const [{ rows, total }, resumen] = await Promise.all([
+        listParticipants(eventId, { buscar: query.buscar, estado: query.estado }, query),
+        summarizeParticipants(eventId)
+    ]);
+    return {
+        participantes: rows.map(toParticipante),
+        resumen,
+        paginacion: {
+            pagina: query.pagina,
+            porPagina: query.porPagina,
+            total,
+            totalPaginas: Math.ceil(total / query.porPagina)
+        }
+    };
+}
+
+export async function agregarParticipante(
+    eventId: string,
+    body: AgregarParticipanteBody
+): Promise<{ participante: ParticipanteEvento; warnings: string[] }> {
+    let result;
+    try {
+        result = await addManualParticipant(eventId, body);
+    } catch (error) {
+        if (error instanceof EventGoneError) throw eventNotFound();
+        throw error;
+    }
+    if (result.kind === 'exists') {
+        throw conflict({
+            title: 'Ya está en la lista',
+            message: `${result.contact.name} ya tiene el boleto ${formatTicket(result.ticketNumber)} en este evento.`,
+            data: { path: ['identidad'] }
+        });
+    }
+    const warnings =
+        result.row.contact.name !== body.name
+            ? [`Esa identidad ya estaba registrada como «${result.row.contact.name}»; se conservó ese nombre.`]
+            : [];
+    return { participante: toParticipante(result.row), warnings };
+}
+
+export async function editarParticipante(
+    eventId: string,
+    participantId: string,
+    body: EditarParticipanteBody
+): Promise<{ participante: ParticipanteEvento; warnings: string[] }> {
+    const found = await requireParticipant(eventId, participantId);
+    let contact;
+    try {
+        contact = await updateContactFields(found.contact.id, body);
+    } catch (error) {
+        if (pgErrorCode(error) === PG_UNIQUE_VIOLATION && body.identidad !== undefined) {
+            throw await identidadRepetida(body.identidad);
+        }
+        throw error;
+    }
+    if (contact === null) throw participantNotFound();
+
+    const events = await countContactEvents(contact.id);
+    return {
+        participante: toParticipante({ participant: found.participant, contact }),
+        warnings: events > 1 ? [`El cambio se ve en los ${events} eventos de esta persona.`] : []
+    };
+}
+
+export async function marcarAsistencia(
+    eventId: string,
+    participantId: string,
+    body: AsistenciaBody
+): Promise<ParticipanteEvento> {
+    const found = await requireParticipant(eventId, participantId);
+    const participant = await setAttendance(eventId, participantId, body.presente);
+    if (participant === null) throw participantNotFound();
+    return toParticipante({ participant, contact: found.contact });
+}
+
+export async function cambiarExclusion(
+    eventId: string,
+    participantId: string,
+    body: ExclusionBody
+): Promise<ParticipanteEvento> {
+    const found = await requireParticipant(eventId, participantId);
+    const participant = await setExclusion(
+        eventId,
+        participantId,
+        body.excluido ? { motivo: body.motivo, at: new Date() } : null
+    );
+    if (participant === null) throw participantNotFound();
+    return toParticipante({ participant, contact: found.contact });
+}
+
+export async function quitarParticipante(eventId: string, participantId: string): Promise<void> {
+    try {
+        if (!(await removeParticipant(eventId, participantId))) {
+            await ensureEvent(eventId);
+            throw participantNotFound();
+        }
+    } catch (error) {
+        // Una clave foránea que referencia al participante (los ganadores de Rifas): no se puede quitar.
+        if (pgErrorCode(error) === PG_FOREIGN_KEY_VIOLATION) {
+            throw conflict({
+                title: 'No se puede quitar de la lista',
+                message: 'Ganó un premio en este evento.'
+            });
+        }
+        throw error;
+    }
+}

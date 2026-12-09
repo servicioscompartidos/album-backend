@@ -2,14 +2,14 @@ import { Router } from 'express';
 import { ApiResponse } from '../../shared/http/api-response.js';
 import { send } from '../../shared/http/send.js';
 import { createAuthRouter } from './auth-routes.js';
-import type { ImportManagerOptions } from './contact-import.js';
-import { createContactRouter } from './contact-routes.js';
+import { createEventParticipantRouter } from './event-participant-routes.js';
+import type { ImportManagerOptions } from './event-participant-import.js';
 import { createEventRouter } from './event-routes.js';
 import { createParticipantRouter } from './participant-routes.js';
 import { getHealth, getLiveness } from './service.js';
 
 /**
- * Router del módulo Core: health, autenticación del Admin, registro del participante y contactos del Admin.
+ * Router del módulo Core: health, autenticación del Admin, registro del participante, eventos y sus participantes.
  * Una instancia nueva por app (el login y el registro tienen su propio contador).
  */
 export function createCoreRouter(options: { import?: ImportManagerOptions } = {}): Router {
@@ -64,8 +64,8 @@ export function createCoreRouter(options: { import?: ImportManagerOptions } = {}
     /** /api/participantes/* — registro y me (contrato: docs/api/contratos.md#fase-4-registro-del-invitado). */
     coreRouter.use(createParticipantRouter());
 
-    /** /api/contactos/* — gestión de contactos e importación del Admin (contrato: docs/api/contratos.md#fase-5-contactos-del-admin). */
-    coreRouter.use(createContactRouter(options.import));
+    /** /api/eventos/:eventoId/participantes/* y /api/participantes/importaciones/* — la lista de cada evento (contrato: docs/api/contratos.md#feature-2-fase-2-participantes-del-evento). */
+    coreRouter.use(createEventParticipantRouter(options.import));
 
     /** /api/eventos/* — eventos del Admin y su QR (contrato: docs/api/contratos.md#feature-2-fase-1-eventos). */
     coreRouter.use(createEventRouter());

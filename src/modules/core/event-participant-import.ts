@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { logger } from '../../shared/logger.js';
-import { insertImportedContacts } from './contact-repository.js';
+import { addImportedBatch, EventGoneError } from './event-participant-repository.js';
 import {
     contactNameSchema,
     identidadSchema,
@@ -8,7 +8,7 @@ import {
     type ImportacionAviso,
     type ImportacionEstado,
     type ImportacionProgreso,
-    type ImportarContactosBody
+    type ImportarParticipantesBody
 } from './validators.js';
 
 export const IMPORT_BATCH_SIZE = 500;
@@ -19,20 +19,22 @@ export const IMPORT_RETENTION_MS = 15 * 60_000;
 export type ImportEvent =
     | { event: 'progreso'; importacion: ImportacionProgreso }
     | { event: 'fin'; importacion: Importacion; avisos: ImportacionAviso[] }
-    | { event: 'fallo'; importacion: Importacion };
+    | { event: 'fallo'; importacion: Importacion; mensaje: string };
 
 type ImportRecord = {
     id: string;
-    nombreArchivo: string;
+    eventoId: string;
     estado: ImportacionEstado;
     total: number;
     procesadas: number;
-    creadas: number;
-    yaExistian: number;
+    agregados: number;
+    personasNuevas: number;
+    yaEnLista: number;
     invalidas: number;
     repetidas: number;
     avisos: ImportacionAviso[];
     avisosOmitidos: number;
+    mensajeFallo: string;
     listeners: Set<(event: ImportEvent) => void>;
 };
 
@@ -41,9 +43,12 @@ export type ImportManagerOptions = {
     retentionMs?: number;
 };
 
-/** Una importación en curso no se puede pisar: el controller responde 409 con el id de la que corre. */
+/** Una importación en curso no se puede pisar: el controller responde 409 con la que corre. */
 export class ImportInProgressError extends Error {
-    constructor(readonly importacionId: string) {
+    constructor(
+        readonly importacionId: string,
+        readonly eventoId: string
+    ) {
         super('Ya hay una importación en curso');
     }
 }
@@ -70,8 +75,8 @@ function validateRow(
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 /**
- * Importaciones masivas de contactos. El estado vive en memoria (el backend corre en una sola instancia):
- * si el proceso se reinicia a mitad de camino se pierde, pero lo creado queda y reimportar es seguro.
+ * Importaciones masivas a la lista de un evento. El estado vive en memoria (el backend corre en una sola instancia):
+ * si el proceso se reinicia a mitad de camino se pierde, pero lo agregado queda y reimportar es seguro.
  */
 export function createImportManager(options: ImportManagerOptions = {}) {
     const batchSize = options.batchSize ?? IMPORT_BATCH_SIZE;
@@ -81,18 +86,20 @@ export function createImportManager(options: ImportManagerOptions = {}) {
     function progreso(record: ImportRecord): ImportacionProgreso {
         return {
             id: record.id,
+            eventoId: record.eventoId,
             estado: record.estado,
             total: record.total,
             procesadas: record.procesadas,
-            creadas: record.creadas,
-            yaExistian: record.yaExistian,
+            agregados: record.agregados,
+            personasNuevas: record.personasNuevas,
+            yaEnLista: record.yaEnLista,
             invalidas: record.invalidas,
             repetidas: record.repetidas
         };
     }
 
     function snapshot(record: ImportRecord): Importacion {
-        return { ...progreso(record), nombreArchivo: record.nombreArchivo, avisosOmitidos: record.avisosOmitidos };
+        return { ...progreso(record), avisosOmitidos: record.avisosOmitidos };
     }
 
     function emit(record: ImportRecord, event: ImportEvent): void {
@@ -105,7 +112,7 @@ export function createImportManager(options: ImportManagerOptions = {}) {
         if (record.estado === 'terminada') {
             return { event: 'fin', importacion: snapshot(record), avisos: record.avisos };
         }
-        return { event: 'fallo', importacion: snapshot(record) };
+        return { event: 'fallo', importacion: snapshot(record), mensaje: record.mensajeFallo };
     }
 
     function addWarning(record: ImportRecord, aviso: ImportacionAviso): void {
@@ -113,7 +120,7 @@ export function createImportManager(options: ImportManagerOptions = {}) {
         else record.avisosOmitidos += 1;
     }
 
-    async function run(record: ImportRecord, filas: ImportarContactosBody['filas']): Promise<void> {
+    async function run(record: ImportRecord, filas: ImportarParticipantesBody['filas']): Promise<void> {
         const seen = new Map<string, number>(); // identidad → fila donde apareció primero
         try {
             await yieldToEventLoop();
@@ -143,9 +150,10 @@ export function createImportManager(options: ImportManagerOptions = {}) {
                     toInsert.push({ name: checked.name, identidad: checked.identidad });
                 }
 
-                const created = await insertImportedContacts(toInsert);
-                record.creadas += created.size;
-                record.yaExistian += toInsert.length - created.size;
+                const result = await addImportedBatch(record.eventoId, toInsert);
+                record.agregados += result.agregados;
+                record.personasNuevas += result.personasNuevas;
+                record.yaEnLista += result.yaEnLista;
                 record.procesadas += batch.length;
 
                 emit(record, { event: 'progreso', importacion: progreso(record) });
@@ -154,9 +162,11 @@ export function createImportManager(options: ImportManagerOptions = {}) {
             record.estado = 'terminada';
             emit(record, { event: 'fin', importacion: snapshot(record), avisos: record.avisos });
         } catch (error) {
-            logger.error({ err: error, importacionId: record.id }, 'La importación de contactos falló');
+            const gone = error instanceof EventGoneError;
+            if (!gone) logger.error({ err: error, importacionId: record.id }, 'La importación de participantes falló');
             record.estado = 'fallida';
-            emit(record, { event: 'fallo', importacion: snapshot(record) });
+            record.mensajeFallo = gone ? 'El evento ya no existe. La importación se canceló.' : falloMessage(record);
+            emit(record, { event: 'fallo', importacion: snapshot(record), mensaje: record.mensajeFallo });
         } finally {
             record.listeners.clear();
             const timer = setTimeout(() => imports.delete(record.id), retentionMs);
@@ -166,27 +176,29 @@ export function createImportManager(options: ImportManagerOptions = {}) {
 
     return {
         /** Crea la importación y empieza a procesarla en segundo plano. Lanza `ImportInProgressError` si hay otra. */
-        start(body: ImportarContactosBody): { id: string; total: number } {
+        start(eventoId: string, body: ImportarParticipantesBody): { id: string; eventoId: string; total: number } {
             for (const record of imports.values()) {
-                if (record.estado === 'procesando') throw new ImportInProgressError(record.id);
+                if (record.estado === 'procesando') throw new ImportInProgressError(record.id, record.eventoId);
             }
             const record: ImportRecord = {
                 id: randomUUID(),
-                nombreArchivo: body.nombreArchivo,
+                eventoId,
                 estado: 'procesando',
                 total: body.filas.length,
                 procesadas: 0,
-                creadas: 0,
-                yaExistian: 0,
+                agregados: 0,
+                personasNuevas: 0,
+                yaEnLista: 0,
                 invalidas: 0,
                 repetidas: 0,
                 avisos: [],
                 avisosOmitidos: 0,
+                mensajeFallo: '',
                 listeners: new Set()
             };
             imports.set(record.id, record);
             void run(record, body.filas);
-            return { id: record.id, total: record.total };
+            return { id: record.id, eventoId, total: record.total };
         },
 
         /** El estado completo (con avisos), o `null` si no existe o ya venció. */
@@ -213,20 +225,20 @@ export function createImportManager(options: ImportManagerOptions = {}) {
 
 export type ImportManager = ReturnType<typeof createImportManager>;
 
-/** Arma el mensaje de `fin` en singular/plural y sin las partes en cero. */
-export function finMessage(
-    importacion: Pick<Importacion, 'creadas' | 'yaExistian' | 'invalidas' | 'repetidas'>
-): string {
-    const { creadas, yaExistian } = importacion;
-    const salteadas = importacion.invalidas + importacion.repetidas;
+function falloMessage(record: Pick<ImportRecord, 'agregados'>): string {
+    const n = record.agregados;
+    return `Se ${n === 1 ? 'agregó 1 participante' : `agregaron ${n} participantes`} antes de que se interrumpiera. Podés volver a importar el mismo archivo: los que ya están en la lista se saltean.`;
+}
+
+/** Arma el mensaje de `fin` en singular/plural y sin la parte en cero. */
+export function finMessage(importacion: Pick<Importacion, 'agregados' | 'yaEnLista'>): string {
+    const { agregados, yaEnLista } = importacion;
     const first =
-        creadas === 0
-            ? 'No se agregó ningún contacto.'
-            : creadas === 1
-              ? 'Se agregó 1 contacto.'
-              : `Se agregaron ${creadas} contactos.`;
-    const parts: string[] = [];
-    if (yaExistian > 0) parts.push(yaExistian === 1 ? '1 ya existía' : `${yaExistian} ya existían`);
-    if (salteadas > 0) parts.push(salteadas === 1 ? '1 fila se salteó' : `${salteadas} filas se saltearon`);
-    return parts.length === 0 ? first : `${first} ${parts.join(' y ')}.`;
+        agregados === 0
+            ? 'No se agregó ningún participante a la lista'
+            : agregados === 1
+              ? 'Se agregó 1 participante a la lista'
+              : `Se agregaron ${agregados} participantes a la lista`;
+    if (yaEnLista === 0) return `${first}.`;
+    return `${first} (${yaEnLista === 1 ? '1 ya estaba' : `${yaEnLista} ya estaban`}).`;
 }

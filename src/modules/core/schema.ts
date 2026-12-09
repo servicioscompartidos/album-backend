@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, date, index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, date, index, integer, pgEnum, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 
 /**
  * Tablas de Drizzle del módulo Core. Se reexportan desde `src/db/schema.ts`
@@ -27,46 +27,25 @@ export type NewAdminUser = typeof adminUsers.$inferInsert;
 
 /* ------------------------------- Fase 4: contactos y sesiones ------------------------------- */
 
-/** Estado de un contacto. Solo los activos entran en los sorteos (Rifas). */
-export const contactStatus = pgEnum('contact_status', ['activo', 'desactivado']);
-
-/** Por qué está desactivado un contacto (fase 5): lo desactivó el Admin (`manual`) o ganó un premio (`premio`, lo escribe el sorteo de Rifas). */
-export const contactDeactivationKind = pgEnum('contact_deactivation_kind', ['manual', 'premio']);
-
 /** Cómo llegó el contacto a la lista: registro del invitado en `/`, alta manual del Admin o importación. */
 export const contactOrigin = pgEnum('contact_origin', ['registro', 'manual', 'importacion']);
 
 /**
- * Contactos: la lista compartida entre módulos (Fotos y Rifas la leen a través del servicio de Core).
+ * Contactos (las personas): la lista compartida entre módulos (Fotos y Rifas la leen a través del servicio de Core).
  * `identidad` se guarda siempre normalizada con guiones (`0000-0000-00000`, ver `identidadSchema`) y es única.
- * `status`, `deactivation_reason` y `deactivated_at` los usan la gestión de contactos (fase 5) y Rifas.
+ * No tienen estado global: asistencia y exclusión del sorteo son de cada evento (`event_participants`).
  */
-export const contacts = pgTable(
-    'contacts',
-    {
-        id: uuid('id').primaryKey().defaultRandom(),
-        name: text('name').notNull(),
-        identidad: text('identidad').notNull().unique(),
-        status: contactStatus('status').notNull().default('activo'),
-        deactivationKind: contactDeactivationKind('deactivation_kind'),
-        deactivationReason: text('deactivation_reason'),
-        deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
-        origin: contactOrigin('origin').notNull(),
-        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-        updatedAt: timestamp('updated_at', { withTimezone: true })
-            .notNull()
-            .defaultNow()
-            .$onUpdate(() => new Date())
-    },
-    (table) => [
-        // activo ⇔ sin datos de desactivación; desactivado ⇒ tipo y fecha presentes.
-        check(
-            'contacts_deactivation_consistent',
-            sql`(${table.status} = 'activo' AND ${table.deactivationKind} IS NULL AND ${table.deactivationReason} IS NULL AND ${table.deactivatedAt} IS NULL)
-                OR (${table.status} = 'desactivado' AND ${table.deactivationKind} IS NOT NULL AND ${table.deactivatedAt} IS NOT NULL)`
-        )
-    ]
-);
+export const contacts = pgTable('contacts', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    identidad: text('identidad').notNull().unique(),
+    origin: contactOrigin('origin').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+        .notNull()
+        .defaultNow()
+        .$onUpdate(() => new Date())
+});
 
 export type Contact = typeof contacts.$inferSelect;
 export type NewContact = typeof contacts.$inferInsert;
@@ -103,6 +82,8 @@ export const events = pgTable('events', {
     description: text('description'),
     eventDate: date('event_date', { mode: 'string' }).notNull(),
     slug: text('slug').notNull().unique(),
+    /** Contador de boletos del evento: el último número asignado. Nunca baja (los números no se reutilizan). */
+    lastTicketNumber: integer('last_ticket_number').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
         .notNull()
@@ -111,3 +92,63 @@ export const events = pgTable('events', {
 });
 
 export type EventRow = typeof events.$inferSelect;
+
+/* ------------------------------- Feature 2, fase 2: participantes del evento ------------------------------- */
+
+/** Asistencia a un evento: `invitado` (en la lista) o `presente` (ya llegó). */
+export const eventAttendance = pgEnum('event_attendance', ['invitado', 'presente']);
+
+/** Quién marcó la presencia: el Admin pasando lista o la persona al entrar por el QR. */
+export const eventPresenceSource = pgEnum('event_presence_source', ['admin', 'qr']);
+
+/** Cómo entró a la lista del evento: importación, alta manual del Admin o entrada por el QR. */
+export const eventParticipantOrigin = pgEnum('event_participant_origin', ['importacion', 'manual', 'qr']);
+
+/**
+ * Participantes de un evento: la lista de asistencia (boleto, invitado o presente, excluido del sorteo).
+ * `ticket_number` es consecutivo por evento y no se reutiliza (el contador vive en `events.last_ticket_number`).
+ * Rifas va a referenciar esta tabla con `ON DELETE RESTRICT`.
+ */
+export const eventParticipants = pgTable(
+    'event_participants',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        eventId: uuid('event_id')
+            .notNull()
+            .references(() => events.id, { onDelete: 'restrict' }),
+        contactId: uuid('contact_id')
+            .notNull()
+            .references(() => contacts.id, { onDelete: 'restrict' }),
+        ticketNumber: integer('ticket_number').notNull(),
+        attendance: eventAttendance('attendance').notNull().default('invitado'),
+        presentAt: timestamp('present_at', { withTimezone: true }),
+        presentBy: eventPresenceSource('present_by'),
+        excludedAt: timestamp('excluded_at', { withTimezone: true }),
+        excludedReason: text('excluded_reason'),
+        addedVia: eventParticipantOrigin('added_via').notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true })
+            .notNull()
+            .defaultNow()
+            .$onUpdate(() => new Date())
+    },
+    (table) => [
+        unique('event_participants_event_contact_unique').on(table.eventId, table.contactId),
+        unique('event_participants_event_ticket_unique').on(table.eventId, table.ticketNumber),
+        index('event_participants_contact_id_idx').on(table.contactId),
+        // invitado ⇔ sin datos de presencia; presente ⇒ fecha y origen presentes.
+        check(
+            'event_participants_presence_consistent',
+            sql`(${table.attendance} = 'invitado' AND ${table.presentAt} IS NULL AND ${table.presentBy} IS NULL)
+                OR (${table.attendance} = 'presente' AND ${table.presentAt} IS NOT NULL AND ${table.presentBy} IS NOT NULL)`
+        ),
+        // excluido ⇔ fecha y motivo juntos.
+        check(
+            'event_participants_exclusion_consistent',
+            sql`(${table.excludedAt} IS NULL AND ${table.excludedReason} IS NULL)
+                OR (${table.excludedAt} IS NOT NULL AND ${table.excludedReason} IS NOT NULL)`
+        )
+    ]
+);
+
+export type EventParticipantRow = typeof eventParticipants.$inferSelect;

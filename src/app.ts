@@ -4,7 +4,7 @@ import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { createCoreRouter, type ImportManagerOptions } from './modules/core/index.js';
-import { IMPORT_PATH } from './modules/core/contact-routes.js';
+import { isImportRequest } from './modules/core/event-participant-routes.js';
 import { photosRouter } from './modules/photos/index.js';
 import { rafflesRouter } from './modules/raffles/index.js';
 import { errorHandler } from './shared/http/error-handler.js';
@@ -15,7 +15,7 @@ import { httpLogger } from './shared/logger.js';
 export type CreateAppOptions = {
     /** Routers extra montados bajo `/api` antes del 404 (solo para pruebas). */
     extraRouters?: Router[];
-    /** Ajustes de la importación de contactos (tamaño de lote, retención): solo para pruebas. */
+    /** Ajustes de la importación de participantes (tamaño de lote, retención): solo para pruebas. */
     importOptions?: ImportManagerOptions;
 };
 
@@ -29,10 +29,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
     app.use(httpLogger);
     app.use(helmet());
     app.use(cors({ origin: env.CORS_ORIGINS, credentials: true }));
-    // La importación de contactos trae su propio parser (10 MB): el global la saltea.
+    // La importación de participantes trae su propio parser (10 MB): el global la saltea.
     const jsonParser = express.json({ limit: '1mb' });
     app.use((req, res, next) => {
-        if (req.method === 'POST' && req.path.replace(/\/+$/, '') === IMPORT_PATH) {
+        if (isImportRequest(req.method, req.originalUrl.split('?')[0] ?? req.path)) {
             next();
             return;
         }

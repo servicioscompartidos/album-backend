@@ -755,6 +755,8 @@ curl -i -H 'X-Device-Token: inventado' http://localhost:3000/api/participantes/m
 
 ## Fase 5: contactos del Admin
 
+> **RETIRADA en la feature 2, fase 2.** Ningún endpoint de `/api/contactos` existe ya (responden `404 No encontrado`) y los contactos perdieron el estado global (activo/desactivado). Se deja como historial; lo vigente está en "Feature 2, fase 2: participantes del evento", más abajo.
+
 Pantalla: **`/admin/contactos`** (lista con resumen, búsqueda, filtro y paginación; alta, edición, desactivar/reactivar, eliminar e importación masiva con avance en vivo). Módulo: `core` (`src/modules/core/contact-routes.ts`, `contact-service.ts`, `contact-import.ts`; el helper SSE es `src/shared/http/sse.ts`).
 
 **Acceso de todas las rutas:** Admin (cookie `album_admin`, `requireAdmin`). Sin sesión válida: `401` `Sesión expirada` / `Tu sesión terminó. Iniciá sesión nuevamente.` (igual que la fase 3, `data: null`). Se omite de las tablas de errores de abajo.
@@ -1410,4 +1412,454 @@ curl -b cookies.txt -X PATCH -H 'content-type: application/json' -d '{"slug":"fi
 curl -b cookies.txt -X DELETE http://localhost:3000/api/eventos/<id>
 curl -b cookies.txt -o qr.png "http://localhost:3000/api/eventos/<id>/qr"
 curl -b cookies.txt -OJ "http://localhost:3000/api/eventos/<id>/qr?formato=svg"
+```
+
+---
+
+## Feature 2, fase 2: participantes del evento
+
+Pantalla: **`/admin/participantes`**, ahora la lista de asistencia de **un evento**: se elige el evento, y se agrega, importa, pasa lista, excluye del sorteo y quita de la lista. Módulo: `core` (`event-participant-routes.ts`, `event-participant-service.ts`, `event-participant-repository.ts`, `event-participant-import.ts`; el helper SSE es `src/shared/http/sse.ts`).
+
+**Cambios respecto de la feature 1:**
+- Se **retira `/api/contactos`** completo (lista, alta, edición, desactivar, reactivar, borrar e importaciones): responde `404 No encontrado`. No queda ningún endpoint de personas sueltas.
+- Las personas (`contacts`) **ya no tienen estado global**: se borran `status`, `deactivationKind`, `deactivationReason` y `deactivatedAt`. La asistencia y la exclusión del sorteo son **de cada evento**.
+- El registro del participante (`/api/participantes/registro`, `/api/participantes/me`) **no cambia**.
+
+**Acceso de todas las rutas:** Admin (cookie `album_admin`, `requireAdmin`). Sin sesión válida: `401` `Sesión expirada` / `Tu sesión terminó. Iniciá sesión nuevamente.` (`data: null`). Se omite de las tablas de errores.
+
+**Errores que comparten todas las rutas `/api/eventos/:eventoId/participantes...`:**
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `eventoId` o `participanteId` que no son uuid (`path: "eventoId"` / `"participanteId"`), o body/query inválidos. | `[{ path, message }]` |
+| 404 | `Evento no encontrado` | `Puede que lo hayan eliminado. Actualizá la lista.` | El evento no existe (el mismo error de `GET /api/eventos/:id`). | `null` |
+| 404 | `Participante no encontrado` | `Puede que lo hayan quitado de la lista. Actualizá la lista.` | El participante no existe **en ese evento** (incluye el de otro evento). Solo en las rutas con `:participanteId`. | `null` |
+
+### El boleto
+
+- Se asigna **al entrar a la lista**, consecutivo por evento (1, 2, 3…), con un contador atómico (`events.last_ticket_number`) dentro de la misma transacción que el alta: dos altas simultáneas nunca repiten número.
+- **Los números no se reutilizan.** Si se quita a alguien de la lista, su número queda libre para siempre; la próxima alta toma el siguiente del contador. Si esa persona se vuelve a agregar, recibe un boleto **nuevo**.
+- Cada evento tiene su propia numeración.
+- Viaja como **número** (`boleto: 12`). El formato `#012` (tres dígitos con ceros a la izquierda) lo arma el frontend.
+- **Búsqueda por boleto:** `buscar` = `12`, `012` o `#012` encuentra el boleto 12 (coincidencia **exacta**) además de los que coinciden por nombre o identidad; el del boleto exacto va primero.
+
+### Esquemas
+
+Copiados textual de `src/modules/core/validators.ts` (sección "Feature 2, fase 2"). El nombre (`contactNameSchema`: `trim`, 2 a 100) y la identidad (`identidadSchema`: 13 dígitos con o sin guiones, se devuelve **siempre con guiones**) son los de la fase 4.
+
+```ts
+export const IMPORT_MAX_ROWS = 50_000;
+export const EXCLUSION_REASON_MESSAGE = 'Escribí el motivo (3 a 200 caracteres).';
+
+export const participanteEventoSchema = z.object({
+    id: z.uuid(),
+    boleto: z.number().int().min(1),
+    persona: z.object({
+        id: z.uuid(),
+        name: z.string(),
+        identidad: z.string().regex(/^\d{4}-\d{4}-\d{5}$/)
+    }),
+    asistencia: z.enum(['invitado', 'presente']),
+    presenteEn: z.iso.datetime().nullable(),
+    presentePor: z.enum(['admin', 'qr']).nullable(),
+    excluido: z.boolean(),
+    exclusion: z.object({ motivo: z.string(), fecha: z.iso.datetime() }).nullable(),
+    agregadoPor: z.enum(['importacion', 'manual', 'qr']),
+    createdAt: z.iso.datetime()
+});
+
+export const participanteEventoDataSchema = z.object({ participante: participanteEventoSchema });
+
+export const eventoParticipantesParamsSchema = z.object({
+    eventoId: z.uuid({ message: 'El id del evento no es válido.' })
+});
+export const participanteEventoParamsSchema = z.object({
+    eventoId: z.uuid({ message: 'El id del evento no es válido.' }),
+    participanteId: z.uuid({ message: 'El id del participante no es válido.' })
+});
+
+export const listarParticipantesQuerySchema = z.object({
+    buscar: z.string().trim().max(100, { message: 'La búsqueda admite hasta 100 caracteres.' }).optional(),
+    estado: z
+        .enum(['todos', 'invitados', 'presentes', 'excluidos'], {
+            message: 'El estado debe ser todos, invitados, presentes o excluidos.'
+        })
+        .default('todos'),
+    pagina: z.coerce.number({ message: 'La página debe ser un número.' }).int()
+        .min(1, { message: 'La página mínima es 1.' }).default(1),
+    porPagina: z.coerce.number({ message: 'El tamaño de página debe ser un número.' }).int()
+        .min(1, { message: 'El tamaño de página mínimo es 1.' })
+        .max(100, { message: 'El tamaño de página máximo es 100.' }).default(50)
+});
+
+export const listarParticipantesDataSchema = z.object({
+    participantes: z.array(participanteEventoSchema),
+    resumen: z.object({
+        total: z.number().int(), invitados: z.number().int(),
+        presentes: z.number().int(), excluidos: z.number().int()
+    }),
+    paginacion: z.object({
+        pagina: z.number().int(), porPagina: z.number().int(),
+        total: z.number().int(), totalPaginas: z.number().int()
+    })
+});
+
+export const agregarParticipanteBodySchema = z.object(
+    { name: contactNameSchema, identidad: identidadSchema },
+    { message: 'Enviá el nombre y la identidad.' }
+);
+
+export const editarParticipanteBodySchema = z
+    .object(
+        { name: contactNameSchema.optional(), identidad: identidadSchema.optional() },
+        { message: 'Enviá el nombre o la identidad.' }
+    )
+    .refine((body) => body.name !== undefined || body.identidad !== undefined, {
+        message: 'Enviá el nombre o la identidad.'
+    });
+
+export const asistenciaBodySchema = z.object(
+    { presente: z.boolean({ message: 'presente debe ser verdadero o falso.' }) },
+    { message: 'Enviá si está presente o no.' }
+);
+
+export const exclusionBodySchema = z.discriminatedUnion(
+    'excluido',
+    [
+        z.object({
+            excluido: z.literal(true),
+            motivo: z
+                .string({ message: EXCLUSION_REASON_MESSAGE })
+                .trim()
+                .min(3, { message: EXCLUSION_REASON_MESSAGE })
+                .max(200, { message: EXCLUSION_REASON_MESSAGE })
+        }),
+        z.object({ excluido: z.literal(false) })
+    ],
+    { message: 'excluido debe ser verdadero o falso.' }
+);
+
+/** Valor crudo de una celda de la planilla: el backend valida cada fila, no el frontend. */
+const celdaSchema = z.union([z.string(), z.number(), z.null()]).optional();
+
+export const importarParticipantesBodySchema = z.object(
+    {
+        filas: z
+            .array(
+                z.object({ fila: z.number().int().min(1), name: celdaSchema, identidad: celdaSchema }),
+                { message: 'Enviá las filas de la planilla.' }
+            )
+            .min(1, { message: 'La planilla no tiene filas para importar.' })
+            .max(IMPORT_MAX_ROWS, { message: 'Podés importar hasta 50.000 filas por vez.' })
+    },
+    { message: 'Enviá las filas de la planilla.' }
+);
+
+export const importacionIdParamsSchema = z.object({ id: z.string().min(1) });
+export const importacionEstadoSchema = z.enum(['procesando', 'terminada', 'fallida']);
+
+export const importacionProgresoSchema = z.object({
+    id: z.string(),
+    eventoId: z.uuid(),
+    estado: importacionEstadoSchema,
+    total: z.number().int(),
+    procesadas: z.number().int(),
+    agregados: z.number().int(),
+    personasNuevas: z.number().int(),
+    yaEnLista: z.number().int(),
+    invalidas: z.number().int(),
+    repetidas: z.number().int()
+});
+export const importacionAvisoSchema = z.object({
+    fila: z.number().int(), identidad: z.string(), motivo: z.string()
+});
+export const importacionSchema = importacionProgresoSchema.extend({
+    avisosOmitidos: z.number().int()
+});
+export const importacionDataSchema = z.object({ importacion: importacionSchema });
+export const importacionProgresoDataSchema = z.object({ importacion: importacionProgresoSchema });
+export const importacionIniciadaDataSchema = z.object({
+    importacion: z.object({ id: z.string(), eventoId: z.uuid(), total: z.number().int() })
+});
+```
+
+Un participante (el mismo en todas las respuestas; un presente por QR y excluido, a modo de ejemplo completo):
+
+```json
+{
+  "id": "5d0c3a58-7f1e-4b6a-9a52-1c8e4d7b2f10",
+  "boleto": 12,
+  "persona": { "id": "a3b1c2d4-0e5f-4a6b-8c7d-9e0f1a2b3c4d", "name": "Ana Pérez", "identidad": "0801-1999-00001" },
+  "asistencia": "presente",
+  "presenteEn": "2026-12-20T19:42:10.000Z",
+  "presentePor": "qr",
+  "excluido": true,
+  "exclusion": { "motivo": "Es parte del comité organizador", "fecha": "2026-12-20T20:01:33.000Z" },
+  "agregadoPor": "importacion",
+  "createdAt": "2026-12-09T15:04:05.123Z"
+}
+```
+
+Un invitado normal lleva `asistencia: "invitado"`, `presenteEn: null`, `presentePor: null`, `excluido: false`, `exclusion: null`.
+
+### `GET /api/eventos/:eventoId/participantes`
+
+- **Query:** `listarParticipantesQuerySchema`. **Éxito:** `200`, `title: "Participantes"`, `message: "Lista de participantes del evento."`, `data: ListarParticipantesData`.
+- **`buscar`:** por nombre (sin tildes ni mayúsculas, coincidencia parcial; `%` y `_` son literales), por identidad (con o sin guiones, coincidencia parcial) o por boleto (`12`, `012`, `#012`: exacto). Es un OR entre las tres.
+- **`estado`:** `todos`; `invitados` y `presentes` filtran por asistencia (incluyan o no excluidos); `excluidos` lista los excluidos (presentes o no).
+- **Orden:** boleto ascendente; si `buscar` coincide exactamente con un boleto, ese participante va primero.
+- **`resumen`:** del evento completo (no depende de `buscar` ni de `estado`). `invitados + presentes = total`; `excluidos` se cuenta aparte.
+- **`paginacion.total`** es el total con `buscar` y `estado` aplicados.
+
+```json
+{
+  "statusCode": 200,
+  "title": "Participantes",
+  "message": "Lista de participantes del evento.",
+  "success": true,
+  "data": {
+    "participantes": [
+      {
+        "id": "5d0c3a58-7f1e-4b6a-9a52-1c8e4d7b2f10",
+        "boleto": 12,
+        "persona": { "id": "a3b1c2d4-0e5f-4a6b-8c7d-9e0f1a2b3c4d", "name": "Ana Pérez", "identidad": "0801-1999-00001" },
+        "asistencia": "invitado",
+        "presenteEn": null,
+        "presentePor": null,
+        "excluido": false,
+        "exclusion": null,
+        "agregadoPor": "manual",
+        "createdAt": "2026-12-09T15:04:05.123Z"
+      }
+    ],
+    "resumen": { "total": 240, "invitados": 180, "presentes": 60, "excluidos": 3 },
+    "paginacion": { "pagina": 1, "porPagina": 50, "total": 1, "totalPaginas": 1 }
+  }
+}
+```
+
+Errores propios: `400 Datos inválidos` con `path` `estado`, `pagina`, `porPagina` o `buscar`. Una lista vacía es `200` con `participantes: []`, `totalPaginas: 0`.
+
+### `POST /api/eventos/:eventoId/participantes`
+
+- **Body:** `agregarParticipanteBodySchema`. **Éxito:** `201`, `title: "Participante agregado"`, `message: "Participante agregado."`, `data: ParticipanteEventoData`.
+- Si la persona no existe, se crea (`origin = 'manual'`). Si existe (por identidad, en cualquier formato), se reutiliza y **se conserva su nombre**; si el nombre mandado es distinto, la respuesta trae `warnings: ["Esa identidad ya estaba registrada como «<nombre>»; se conservó ese nombre."]`.
+- Queda `invitado`, `agregadoPor: "manual"`, con el boleto siguiente.
+
+```json
+{
+  "statusCode": 201,
+  "title": "Participante agregado",
+  "message": "Participante agregado.",
+  "success": true,
+  "data": {
+    "participante": {
+      "id": "5d0c3a58-7f1e-4b6a-9a52-1c8e4d7b2f10",
+      "boleto": 13,
+      "persona": { "id": "a3b1c2d4-0e5f-4a6b-8c7d-9e0f1a2b3c4d", "name": "Ana Pérez", "identidad": "0801-1999-00001" },
+      "asistencia": "invitado",
+      "presenteEn": null,
+      "presentePor": null,
+      "excluido": false,
+      "exclusion": null,
+      "agregadoPor": "manual",
+      "createdAt": "2026-12-09T15:04:05.123Z"
+    }
+  },
+  "warnings": ["Esa identidad ya estaba registrada como «Ana Pérez»; se conservó ese nombre."]
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Nombre (`name`) o identidad (`identidad`) inválidos, o body que no es un objeto (`path: ""`). | `[{ path, message }]` |
+| 409 | `Ya está en la lista` | `<nombre> ya tiene el boleto #<n> en este evento.` (`n` con tres dígitos: `#012`) | Esa persona ya está en la lista del evento. | `{ "path": ["identidad"] }` |
+
+```json
+{
+  "message": "Ana Pérez ya tiene el boleto #012 en este evento.",
+  "data": { "path": ["identidad"] },
+  "title": "Ya está en la lista",
+  "success": false,
+  "statusCode": 409
+}
+```
+
+### `PATCH /api/eventos/:eventoId/participantes/:participanteId`
+
+- **Body:** `editarParticipanteBodySchema`. **Éxito:** `200`, `title: "Participante actualizado"`, `message: "Participante actualizado."`, `data: ParticipanteEventoData`.
+- Edita **a la persona** (es global: nombre e identidad no son de un evento). Si esa persona está en más de un evento, `warnings: ["El cambio se ve en los <n> eventos de esta persona."]` con `n` el total de eventos en los que está.
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Body vacío (`path: ""`, `Enviá el nombre o la identidad.`), nombre o identidad inválidos. | `[{ path, message }]` |
+| 409 | `Identidad repetida` | `Ya hay una persona con esa identidad: <nombre>.` | La identidad es de otra persona. | `{ "path": ["identidad"] }` |
+
+### `PUT /api/eventos/:eventoId/participantes/:participanteId/asistencia`
+
+- **Body:** `asistenciaBodySchema` (`{ "presente": true | false }`). **Éxito:** `200`, `data: ParticipanteEventoData`; `title`/`message`: `Marcado como presente` / `Marcado como invitado`.
+- Marcar: `asistencia: "presente"`, `presenteEn = ahora`, `presentePor: "admin"`. **Idempotente:** marcar a alguien que ya está presente (también por QR) no cambia su hora ni su origen. Desmarcar: `invitado` con `presenteEn` y `presentePor` en `null`.
+- Errores propios: `400 Datos inválidos` (`path: "presente"`).
+
+### `PUT /api/eventos/:eventoId/participantes/:participanteId/exclusion`
+
+- **Body:** `exclusionBodySchema`: `{ "excluido": true, "motivo": "..." }` o `{ "excluido": false }`. **Éxito:** `200`, `data: ParticipanteEventoData`; `title`/`message`: `Excluido del sorteo` / `Incluido en el sorteo`.
+- Excluir: `excluido: true`, `exclusion: { motivo, fecha: ahora }`. Volver a excluir a un excluido actualiza el motivo y la fecha. Incluir limpia `exclusion` (`null`). Excluir no cambia la asistencia.
+- Errores propios: `400 Datos inválidos`: sin `motivo` o fuera de 3 a 200 caracteres (`path: "motivo"`, `Escribí el motivo (3 a 200 caracteres).`); `excluido` ausente o no booleano (`path: "excluido"`).
+
+### `DELETE /api/eventos/:eventoId/participantes/:participanteId`
+
+- **Éxito:** `200`, `title: "Participante quitado de la lista"`, `message: "Participante quitado de la lista."`, sin `data` (`data: null`).
+- **La persona no se borra:** queda para otros eventos y para volver a agregarla (con boleto nuevo).
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 409 | `No se puede quitar de la lista` | `Ganó un premio en este evento.` | Una clave foránea lo impide (los ganadores de Rifas). | `null` |
+
+### Importación masiva por evento
+
+**Flujo que sigue el frontend:** el navegador lee el Excel/CSV y manda **todas las filas crudas** en un solo `POST` → recibe `202` con el `id` → abre el stream SSE y muestra el avance → al llegar `fin`, refresca la lista del evento y muestra el resumen y los avisos.
+
+**Ciclo de vida** (igual que la fase 5, adaptado a la lista de un evento):
+
+1. `POST /api/eventos/:eventoId/participantes/importaciones` valida el body (1 a 50.000 filas) y que el evento exista. Si hay otra importación en curso **en todo el servidor**: `409`. Si no, crea la importación en memoria (`estado: 'procesando'`) y responde `202` **antes** de procesar.
+2. En segundo plano procesa por **lotes de 500 filas**. Cada fila se valida con los esquemas de la fase 4. La **primera** aparición de una identidad dentro del archivo gana; las siguientes son `repetidas`. Por cada fila válida: crea la persona si no existe (`origin = 'importacion'`; **el nombre de las que ya existen se conserva**) y la agrega a la lista del evento (`agregadoPor: "importacion"`, con su boleto). **Solo se saltea si ya estaba en la lista de ese evento** (`yaEnLista`); una persona que existe pero no estaba en esta lista **sí se agrega**.
+3. Los boletos de un lote se reservan con una sola actualización del contador y se asignan **en el orden de las filas** del archivo.
+4. Termina en `terminada` (las filas inválidas solo se avisan) o en `fallida` (error inesperado; lo agregado hasta ahí **queda**). Si el evento se borrara a mitad de camino (no debería poder: la FK lo impide si ya tiene participantes), termina en `fallida` con un mensaje claro, nunca un `500`.
+5. El estado **vive en memoria** (una sola instancia) y se conserva **15 minutos** después de terminar; pasado ese tiempo el `id` responde `404`.
+6. **Una sola importación a la vez en todo el servidor** (aunque sea de otro evento). Si el backend se reinicia a mitad de camino se pierde el estado, pero lo agregado queda y **reimportar el mismo archivo es seguro** (lo que ya está en la lista se saltea).
+
+**Contadores:** `procesadas = agregados + yaEnLista + invalidas + repetidas`. `personasNuevas <= agregados` (de los agregados, cuántos eran personas que no existían). `total` = filas enviadas.
+
+**Avisos (`warnings`):** una entrada por fila **inválida o repetida en el archivo**, `{ fila, identidad, motivo }`, en el orden del archivo. Motivos (texto fijo): `Identidad inválida` (se avisa esta aunque el nombre también falle), `Nombre vacío o muy corto`, `Nombre demasiado largo`, `Repetida en la fila 12`. Las que ya estaban en la lista **no** se listan (solo se cuentan en `yaEnLista`). Máximo 1.000 avisos; el resto se cuenta en `importacion.avisosOmitidos`.
+
+#### `POST /api/eventos/:eventoId/participantes/importaciones`
+
+- **Body:** `importarParticipantesBodySchema` (no lleva nombre de archivo). **Esta ruta acepta hasta 10 MB de JSON** (el resto de la API sigue en 1 MB). Los valores llegan crudos: una celda puede ser texto, número o `null`/ausente (se trata como vacía).
+- **Éxito:** `202`, `title: "Importación iniciada"`, `message: "Importación iniciada."`, `data: ImportacionIniciadaData`.
+
+```json
+{
+  "statusCode": 202,
+  "title": "Importación iniciada",
+  "message": "Importación iniciada.",
+  "success": true,
+  "data": {
+    "importacion": {
+      "id": "0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b",
+      "eventoId": "0b1f6c1e-5d0e-4a53-9a43-3d1d8f0f6a11",
+      "total": 12000
+    }
+  }
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `filas` ausente o vacía (`path: "filas"`, `La planilla no tiene filas para importar.`), más de 50.000 (`Podés importar hasta 50.000 filas por vez.`), una fila sin `fila` numérica (`path: "filas.3.fila"`). | `[{ path, message }]` |
+| 404 | `Evento no encontrado` | `Puede que lo hayan eliminado. Actualizá la lista.` | El evento no existe. | `null` |
+| 409 | `Importación en curso` | `Esperá a que termine la importación anterior.` | Ya hay una `procesando` (de este u otro evento). | `{ "importacion": { "id": "...", "eventoId": "..." } }` (el `eventoId` es el de la que corre: el frontend lo usa para avisar de qué evento es y reengancharse a su stream) |
+| 413 | `Solicitud demasiado grande` | `El cuerpo de la solicitud supera el tamaño permitido.` | El JSON pasa de 10 MB. | `null` |
+
+```json
+{
+  "message": "Esperá a que termine la importación anterior.",
+  "data": { "importacion": { "id": "0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b", "eventoId": "7a2d9e10-4c3b-4f8e-8d6a-5b1c0e9f3a21" } },
+  "title": "Importación en curso",
+  "success": false,
+  "statusCode": 409
+}
+```
+
+#### `GET /api/participantes/importaciones/:id`
+
+- **Acceso:** Admin. No lleva el evento en la ruta: la importación ya sabe de qué evento es (`importacion.eventoId`).
+- **Qué hace:** el mismo estado que el stream, como `ApiResponse` normal (sirve si el stream se corta y para que un `401` pase por Axios). `warnings` trae los avisos acumulados hasta ese momento.
+- **Éxito:** `200`, `title: "Importación"`, `data: ImportacionData`. **Errores:** `404 Importación no encontrada` / `Puede que haya vencido o que el servidor se haya reiniciado.` (`data: null`).
+
+```json
+{
+  "statusCode": 200,
+  "title": "Importación",
+  "message": "Procesadas 12000 de 12000 filas.",
+  "success": true,
+  "data": {
+    "importacion": {
+      "id": "0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b",
+      "eventoId": "0b1f6c1e-5d0e-4a53-9a43-3d1d8f0f6a11",
+      "estado": "terminada",
+      "total": 12000,
+      "procesadas": 12000,
+      "agregados": 11500,
+      "personasNuevas": 9800,
+      "yaEnLista": 480,
+      "invalidas": 12,
+      "repetidas": 8,
+      "avisosOmitidos": 0
+    }
+  },
+  "warnings": [
+    { "fila": 15, "identidad": "0801-1997-0464", "motivo": "Identidad inválida" },
+    { "fila": 230, "identidad": "0801-1990-00001", "motivo": "Repetida en la fila 12" }
+  ]
+}
+```
+
+#### `GET /api/participantes/importaciones/:id/eventos` (SSE)
+
+- **Acceso:** Admin (la cookie viaja con `new EventSource(url, { withCredentials: true })`). Los errores **antes** de abrir el stream son `ApiError` JSON normales: `401 Sesión expirada` y `404 Importación no encontrada`. Ante un error de conexión, el frontend consulta `GET /api/participantes/importaciones/:id` para distinguir `401`/`404`.
+- **Headers:** `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `Connection: keep-alive`, `X-Accel-Buffering: no`.
+- **Eventos.** Cada uno trae `event:`, `id:` (entero incremental por conexión, desde 1) y `data:` (**una línea** de JSON con el `ApiResponse`/`ApiError` completo). Al conectarse manda **enseguida** el estado actual (`progreso` si sigue procesando; `fin` o `fallo` si ya terminó).
+
+| Evento | Cuándo | Cuerpo (`data` del evento) |
+|---|---|---|
+| `progreso` | Al conectarse (si sigue procesando) y después de **cada lote**. | `ApiResponse` `200` `Importando participantes`, message `Procesadas {procesadas} de {total} filas.`, `data: { importacion: ImportacionProgreso }` |
+| `fin` | Terminó. Después el servidor **cierra** el stream. | `ApiResponse` `200` `Importación terminada`, message (ver abajo), `data: ImportacionData`, `warnings: ImportacionAviso[]` |
+| `fallo` | Error inesperado. Lo agregado queda. Después el servidor cierra el stream. | `ApiError` `500` `La importación se interrumpió`, message `Se agregaron {agregados} participantes antes de que se interrumpiera. Podés volver a importar el mismo archivo: los que ya están en la lista se saltean.` (singular con 1; si el evento ya no existe: `El evento ya no existe. La importación se canceló.`), `data: ImportacionData`, sin `warnings` |
+
+No existe un evento `error` (chocaría con el de conexión de `EventSource`). Cada ~15 segundos llega un comentario `: ping`. Después de `fin` o `fallo` el servidor cierra: el frontend llama `close()` apenas los recibe.
+
+**Mensaje de `fin`:** `Se agregaron {agregados} participantes a la lista ({yaEnLista} ya estaban).`, en singular/plural y **sin la parte en cero** (si `yaEnLista` es 0 no lleva paréntesis; si `agregados` es 0 empieza con `No se agregó ningún participante`):
+- `Se agregaron 11500 participantes a la lista (480 ya estaban).`
+- `Se agregó 1 participante a la lista (1 ya estaba).`
+- `Se agregaron 30 participantes a la lista.`
+- `No se agregó ningún participante a la lista (480 ya estaban).`
+- `No se agregó ningún participante a la lista.`
+
+Las filas inválidas y repetidas no entran en el mensaje: van en `warnings` y en los contadores.
+
+**Ejemplo crudo del stream** (`curl -N`; cada `data:` va en una sola línea, acá se corta por legibilidad):
+
+```
+event: progreso
+id: 1
+data: {"statusCode":200,"title":"Importando participantes","message":"Procesadas 500 de 1200 filas.","success":true,"data":{"importacion":{"id":"0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b","eventoId":"0b1f6c1e-5d0e-4a53-9a43-3d1d8f0f6a11","estado":"procesando","total":1200,"procesadas":500,"agregados":490,"personasNuevas":420,"yaEnLista":6,"invalidas":3,"repetidas":1}}}
+
+: ping
+
+event: fin
+id: 2
+data: {"statusCode":200,"title":"Importación terminada","message":"Se agregaron 1180 participantes a la lista (11 ya estaban).","success":true,"data":{"importacion":{"id":"0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b","eventoId":"0b1f6c1e-5d0e-4a53-9a43-3d1d8f0f6a11","estado":"terminada","total":1200,"procesadas":1200,"agregados":1180,"personasNuevas":900,"yaEnLista":11,"invalidas":6,"repetidas":3,"avisosOmitidos":0}},"warnings":[{"fila":15,"identidad":"0801-1997-0464","motivo":"Identidad inválida"}]}
+```
+
+### Datos de prueba y modo mocks
+
+- Hace falta la cookie de admin (login con el usuario inicial, fase 3) y un evento (`GET /api/eventos`; la base de desarrollo trae "CENA 2027").
+- Archivo mínimo de importación: `{"filas":[{"fila":2,"name":"Ana Pérez","identidad":"0801199900001"},{"fila":3,"name":"X","identidad":"123"}]}`: agrega 1 participante y avisa 1 fila (`Identidad inválida`).
+- En mocks (MSW): devolver los ejemplos de arriba; para el stream, un handler que emita los eventos de ejemplo. Incluir un presente por QR, un excluido y una importación con avisos.
+
+**Probar a mano** (backend en `localhost:3000`; la cookie sale del login con las credenciales `ADMIN_INITIAL_*` del `.env`):
+
+```bash
+curl -i -c cookies.txt -H 'content-type: application/json' -d '{"username":"<ADMIN_INITIAL_USERNAME>","password":"<ADMIN_INITIAL_PASSWORD>"}' http://localhost:3000/api/auth/login
+E=http://localhost:3000/api/eventos/<eventoId>/participantes
+curl -b cookies.txt "$E?buscar=%23012&estado=todos&pagina=1&porPagina=50"
+curl -b cookies.txt -H 'content-type: application/json' -d '{"name":"Ana Pérez","identidad":"0801199900001"}' $E
+curl -b cookies.txt -X PATCH -H 'content-type: application/json' -d '{"name":"Ana P."}' $E/<participanteId>
+curl -b cookies.txt -X PUT -H 'content-type: application/json' -d '{"presente":true}' $E/<participanteId>/asistencia
+curl -b cookies.txt -X PUT -H 'content-type: application/json' -d '{"excluido":true,"motivo":"Es del comité"}' $E/<participanteId>/exclusion
+curl -b cookies.txt -X DELETE $E/<participanteId>
+curl -b cookies.txt -H 'content-type: application/json' -d @importacion.json $E/importaciones
+curl -N -b cookies.txt http://localhost:3000/api/participantes/importaciones/<importacionId>/eventos
+curl -b cookies.txt http://localhost:3000/api/participantes/importaciones/<importacionId>
 ```

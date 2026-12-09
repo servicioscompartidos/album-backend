@@ -104,7 +104,7 @@ describe('identidadSchema', () => {
 });
 
 describe('POST /api/participantes/registro', () => {
-    it('registro nuevo: 201, contacto con origin registro y status activo, y solo el hash del token en la base', async () => {
+    it('registro nuevo: 201, contacto con origin registro, y solo el hash del token en la base', async () => {
         const digits = newDigits();
         const res = await registrar(newApp(), { name: '  María López  ', identidad: digits });
 
@@ -123,10 +123,7 @@ describe('POST /api/participantes/registro', () => {
         expect(contact).toMatchObject({
             id: data.participante.id,
             name: 'María López',
-            origin: 'registro',
-            status: 'activo',
-            deactivationReason: null,
-            deactivatedAt: null
+            origin: 'registro'
         });
 
         const sessions = await db
@@ -169,25 +166,6 @@ describe('POST /api/participantes/registro', () => {
             expect(meRes.status).toBe(200);
             expect(participanteMeDataSchema.parse(bodyOf(meRes).data).participante).toEqual(first.participante);
         }
-    });
-
-    it('un contacto desactivado se registra igual', async () => {
-        const app = newApp();
-        const digits = newDigits();
-        const first = registroData(await registrar(app, { name: 'Desactivado', identidad: digits }));
-        await db
-            .update(contacts)
-            .set({
-                status: 'desactivado',
-                deactivationKind: 'manual',
-                deactivationReason: 'desactivado manualmente',
-                deactivatedAt: new Date()
-            })
-            .where(eq(contacts.id, first.participante.id));
-
-        const res = await registrar(app, { name: 'Desactivado', identidad: digits });
-        expect(res.status).toBe(200);
-        expect(registroData(res).participante.id).toBe(first.participante.id);
     });
 
     it('dos registros en paralelo con la misma identidad nueva: un solo contacto y ninguno da 500', async () => {
