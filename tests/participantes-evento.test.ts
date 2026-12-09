@@ -388,13 +388,35 @@ describe('GET /api/eventos/:eventoId/participantes', () => {
             expect(data.participantes[0]?.id).toBe(twelve?.id);
             expect(data.participantes[0]?.boleto).toBe(12);
         }
-        // Con #1, el boleto 1 va primero y los demás siguen en orden por boleto.
+        // Con # se busca solo por boleto: #1 encuentra únicamente el boleto 1.
         const one = await list(app, e, 'buscar=%231');
-        expect(one.participantes[0]?.boleto).toBe(1);
-        const tickets = one.participantes.map((p) => p.boleto);
+        expect(one.participantes.map((p) => p.boleto)).toEqual([1]);
+        // Sin #, el boleto exacto va primero y los demás siguen en orden por boleto.
+        const plain = await list(app, e, 'buscar=1');
+        expect(plain.participantes[0]?.boleto).toBe(1);
+        const tickets = plain.participantes.map((p) => p.boleto);
         expect(tickets.slice(1)).toEqual([...tickets.slice(1)].sort((x, y) => x - y));
-        // Un boleto inexistente no encuentra nada.
+        // Un boleto inexistente o un # sin número no encuentra nada.
         expect((await list(app, e, 'buscar=%23999')).participantes).toEqual([]);
+        expect((await list(app, e, 'buscar=%23abc')).participantes).toEqual([]);
+    });
+
+    it('#999 busca solo por boleto: una identidad que contiene 999 no aparece, y sin # sí', async () => {
+        const app = newApp();
+        const e = await newEvent(app);
+        // Identidad determinista que contiene "999" (los últimos 5 dígitos son al azar para no chocar entre corridas).
+        let digits: string;
+        do {
+            digits = `08011999${String(randomInt(100000)).padStart(5, '0')}`;
+        } while (usedIdentidades.has(withDashes(digits)));
+        usedIdentidades.add(withDashes(digits));
+        const p = await addP(app, e, `${PREFIX} Con novecientos`, digits);
+        expect(p.boleto).toBe(1);
+
+        expect((await list(app, e, 'buscar=%23999')).participantes).toEqual([]);
+        expect((await list(app, e, 'buscar=999')).participantes.map((x) => x.id)).toEqual([p.id]);
+        // Y #1 la encuentra por su boleto.
+        expect((await list(app, e, 'buscar=%231')).participantes.map((x) => x.id)).toEqual([p.id]);
     });
 
     it('filtra por estado, ordena por boleto y el resumen no depende del filtro ni de la búsqueda', async () => {

@@ -34,7 +34,11 @@ function filterConditions(eventId: string, filter: ParticipantFilter): SQL {
     if (filter.estado === 'excluidos') conditions.push(sql`${eventParticipants.excludedAt} IS NOT NULL`);
 
     const buscar = filter.buscar?.trim() ?? '';
-    if (buscar !== '') {
+    if (buscar.startsWith('#')) {
+        // `#12`: solo por boleto (exacto), sin nombre ni identidad. Si no es un número, no hay resultados.
+        const ticket = ticketFromSearch(buscar);
+        conditions.push(ticket === null ? sql`false` : eq(eventParticipants.ticketNumber, ticket));
+    } else if (buscar !== '') {
         const alternatives: SQL[] = [sql`${nameKey} LIKE unaccent(lower(${`%${escapeLike(buscar)}%`})) ESCAPE '\\'`];
         const digits = buscar.replace(/\D/g, '');
         if (digits !== '') alternatives.push(sql`replace(${contacts.identidad}, '-', '') LIKE ${`%${digits}%`}`);

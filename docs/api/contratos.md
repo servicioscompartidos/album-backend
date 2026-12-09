@@ -1441,7 +1441,7 @@ Pantalla: **`/admin/participantes`**, ahora la lista de asistencia de **un event
 - **Los números no se reutilizan.** Si se quita a alguien de la lista, su número queda libre para siempre; la próxima alta toma el siguiente del contador. Si esa persona se vuelve a agregar, recibe un boleto **nuevo**.
 - Cada evento tiene su propia numeración.
 - Viaja como **número** (`boleto: 12`). El formato `#012` (tres dígitos con ceros a la izquierda) lo arma el frontend.
-- **Búsqueda por boleto:** `buscar` = `12`, `012` o `#012` encuentra el boleto 12 (coincidencia **exacta**) además de los que coinciden por nombre o identidad; el del boleto exacto va primero.
+- **Búsqueda por boleto:** `buscar` = `#12` o `#012` busca **solo** el boleto 12 (exacto). `12` o `012` (sin `#`) encuentra el boleto 12 además de lo que coincida por nombre o identidad parcial, y el del boleto exacto va primero.
 
 ### Esquemas
 
@@ -1605,7 +1605,7 @@ Un invitado normal lleva `asistencia: "invitado"`, `presenteEn: null`, `presente
 ### `GET /api/eventos/:eventoId/participantes`
 
 - **Query:** `listarParticipantesQuerySchema`. **Éxito:** `200`, `title: "Participantes"`, `message: "Lista de participantes del evento."`, `data: ListarParticipantesData`.
-- **`buscar`:** por nombre (sin tildes ni mayúsculas, coincidencia parcial; `%` y `_` son literales), por identidad (con o sin guiones, coincidencia parcial) o por boleto (`12`, `012`, `#012`: exacto). Es un OR entre las tres.
+- **`buscar`:** si empieza con `#` (`#12`, `#012`) busca **solo por boleto** (coincidencia exacta del número; no mira nombre ni identidad; `#` sin un número no encuentra nada). Sin `#` es un OR entre nombre (sin tildes ni mayúsculas, coincidencia parcial; `%` y `_` son literales), identidad (con o sin guiones, coincidencia parcial) y boleto exacto (`12` o `012`).
 - **`estado`:** `todos`; `invitados` y `presentes` filtran por asistencia (incluyan o no excluidos); `excluidos` lista los excluidos (presentes o no).
 - **Orden:** boleto ascendente; si `buscar` coincide exactamente con un boleto, ese participante va primero.
 - **`resumen`:** del evento completo (no depende de `buscar` ni de `estado`). `invitados + presentes = total`; `excluidos` se cuenta aparte.
