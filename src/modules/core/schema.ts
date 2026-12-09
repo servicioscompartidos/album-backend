@@ -1,4 +1,5 @@
-import { index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { check, index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 /**
  * Tablas de Drizzle del módulo Core. Se reexportan desde `src/db/schema.ts`
@@ -29,6 +30,9 @@ export type NewAdminUser = typeof adminUsers.$inferInsert;
 /** Estado de un contacto. Solo los activos entran en los sorteos (Rifas). */
 export const contactStatus = pgEnum('contact_status', ['activo', 'desactivado']);
 
+/** Por qué está desactivado un contacto (fase 5): lo desactivó el Admin (`manual`) o ganó un premio (`premio`, lo escribe el sorteo de Rifas). */
+export const contactDeactivationKind = pgEnum('contact_deactivation_kind', ['manual', 'premio']);
+
 /** Cómo llegó el contacto a la lista: registro del invitado en `/`, alta manual del Admin o importación. */
 export const contactOrigin = pgEnum('contact_origin', ['registro', 'manual', 'importacion']);
 
@@ -37,20 +41,32 @@ export const contactOrigin = pgEnum('contact_origin', ['registro', 'manual', 'im
  * `identidad` se guarda siempre normalizada con guiones (`0000-0000-00000`, ver `identidadSchema`) y es única.
  * `status`, `deactivation_reason` y `deactivated_at` los usan la gestión de contactos (fase 5) y Rifas.
  */
-export const contacts = pgTable('contacts', {
-    id: uuid('id').primaryKey().defaultRandom(),
-    name: text('name').notNull(),
-    identidad: text('identidad').notNull().unique(),
-    status: contactStatus('status').notNull().default('activo'),
-    deactivationReason: text('deactivation_reason'),
-    deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
-    origin: contactOrigin('origin').notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp('updated_at', { withTimezone: true })
-        .notNull()
-        .defaultNow()
-        .$onUpdate(() => new Date())
-});
+export const contacts = pgTable(
+    'contacts',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        name: text('name').notNull(),
+        identidad: text('identidad').notNull().unique(),
+        status: contactStatus('status').notNull().default('activo'),
+        deactivationKind: contactDeactivationKind('deactivation_kind'),
+        deactivationReason: text('deactivation_reason'),
+        deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
+        origin: contactOrigin('origin').notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true })
+            .notNull()
+            .defaultNow()
+            .$onUpdate(() => new Date())
+    },
+    (table) => [
+        // activo ⇔ sin datos de desactivación; desactivado ⇒ tipo y fecha presentes.
+        check(
+            'contacts_deactivation_consistent',
+            sql`(${table.status} = 'activo' AND ${table.deactivationKind} IS NULL AND ${table.deactivationReason} IS NULL AND ${table.deactivatedAt} IS NULL)
+                OR (${table.status} = 'desactivado' AND ${table.deactivationKind} IS NOT NULL AND ${table.deactivatedAt} IS NOT NULL)`
+        )
+    ]
+);
 
 export type Contact = typeof contacts.$inferSelect;
 export type NewContact = typeof contacts.$inferInsert;

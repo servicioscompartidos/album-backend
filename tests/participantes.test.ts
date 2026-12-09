@@ -177,7 +177,12 @@ describe('POST /api/participantes/registro', () => {
         const first = registroData(await registrar(app, { name: 'Desactivado', identidad: digits }));
         await db
             .update(contacts)
-            .set({ status: 'desactivado', deactivationReason: 'desactivado manualmente', deactivatedAt: new Date() })
+            .set({
+                status: 'desactivado',
+                deactivationKind: 'manual',
+                deactivationReason: 'desactivado manualmente',
+                deactivatedAt: new Date()
+            })
             .where(eq(contacts.id, first.participante.id));
 
         const res = await registrar(app, { name: 'Desactivado', identidad: digits });

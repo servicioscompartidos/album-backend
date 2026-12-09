@@ -750,3 +750,414 @@ curl -i -H 'X-Device-Token: <token>' http://localhost:3000/api/participantes/me
 curl -i http://localhost:3000/api/participantes/me
 curl -i -H 'X-Device-Token: inventado' http://localhost:3000/api/participantes/me
 ```
+
+---
+
+## Fase 5: contactos del Admin
+
+Pantalla: **`/admin/contactos`** (lista con resumen, búsqueda, filtro y paginación; alta, edición, desactivar/reactivar, eliminar e importación masiva con avance en vivo). Módulo: `core` (`src/modules/core/contact-routes.ts`, `contact-service.ts`, `contact-import.ts`; el helper SSE es `src/shared/http/sse.ts`).
+
+**Acceso de todas las rutas:** Admin (cookie `album_admin`, `requireAdmin`). Sin sesión válida: `401` `Sesión expirada` / `Tu sesión terminó. Iniciá sesión nuevamente.` (igual que la fase 3, `data: null`). Se omite de las tablas de errores de abajo.
+
+Esquemas zod: salen de `src/modules/core/validators.ts` (sección "Fase 5"). El nombre y la identidad son los mismos de la fase 4 (`contactNameSchema`, `identidadSchema`): la identidad acepta 13 dígitos con o sin guiones y se guarda y devuelve **siempre con guiones**.
+
+### Esquemas
+
+```ts
+/** Contacto en todas las respuestas. Fechas en ISO 8601 UTC. */
+export const contactoSchema = z.object({
+    id: z.uuid(),
+    name: z.string(),
+    identidad: z.string().regex(/^\d{4}-\d{4}-\d{5}$/),
+    status: z.enum(['activo', 'desactivado']),
+    deactivationKind: z.enum(['manual', 'premio']).nullable(),
+    deactivationReason: z.string().nullable(),
+    deactivatedAt: z.iso.datetime().nullable(),
+    origin: z.enum(['registro', 'manual', 'importacion']),
+    createdAt: z.iso.datetime()
+});
+export const contactoDataSchema = z.object({ contacto: contactoSchema });
+
+export const contactoIdParamsSchema = z.object({
+    id: z.uuid({ message: 'El id del contacto no es válido.' })
+});
+
+export const listarContactosQuerySchema = z.object({
+    buscar: z.string().trim().max(100, { message: 'La búsqueda admite hasta 100 caracteres.' }).optional(),
+    estado: z.enum(['todos', 'activos', 'desactivados'], { message: 'El estado debe ser todos, activos o desactivados.' }).default('todos'),
+    pagina: z.coerce.number({ message: 'La página debe ser un número.' }).int().min(1, { message: 'La página mínima es 1.' }).default(1),
+    porPagina: z.coerce.number({ message: 'El tamaño de página debe ser un número.' }).int()
+        .min(1, { message: 'El tamaño de página mínimo es 1.' })
+        .max(100, { message: 'El tamaño de página máximo es 100.' }).default(50)
+});
+
+export const listarContactosDataSchema = z.object({
+    contactos: z.array(contactoSchema),
+    paginacion: z.object({ pagina: z.number().int(), porPagina: z.number().int(), total: z.number().int(), totalPaginas: z.number().int() }),
+    resumen: z.object({ total: z.number().int(), activos: z.number().int(), desactivados: z.number().int(), desactivadosPorPremio: z.number().int() })
+});
+
+export const crearContactoBodySchema = z.object(
+    { name: contactNameSchema, identidad: identidadSchema },
+    { message: 'Enviá el nombre y la identidad.' }
+);
+
+export const editarContactoBodySchema = z
+    .object({ name: contactNameSchema.optional(), identidad: identidadSchema.optional() }, { message: 'Enviá el nombre o la identidad.' })
+    .refine((body) => body.name !== undefined || body.identidad !== undefined, { message: 'Enviá el nombre o la identidad.' });
+
+export const reactivarContactoBodySchema = z
+    .object({ confirmar: z.boolean({ message: 'confirmar debe ser verdadero o falso.' }).optional() })
+    .optional();
+
+// Heredados de la fase 4:
+//   contactNameSchema = z.string({ message: 'Escribí tu nombre.' }).trim().min(2, { message: 'Escribí tu nombre.' }).max(100, { message: 'Escribí tu nombre.' })
+//   identidadSchema   = z.string({ message: IDENTIDAD_MESSAGE }).trim().regex(/^\d{4}-?\d{4}-?\d{5}$/, { message: IDENTIDAD_MESSAGE }).transform(→ con guiones)
+//   IDENTIDAD_MESSAGE = 'Escribí una identidad válida (0000-0000-00000).'
+
+/** Valor crudo de una celda de la planilla: el backend valida cada fila, no el frontend. */
+const celdaSchema = z.union([z.string(), z.number(), z.null()]).optional();
+
+export const importarContactosBodySchema = z.object(
+    {
+        nombreArchivo: z.string({ message: 'Enviá el nombre del archivo.' }).trim()
+            .min(1, { message: 'Enviá el nombre del archivo.' }).max(255, { message: 'El nombre del archivo es demasiado largo.' }),
+        filas: z.array(
+            z.object({
+                fila: z.number().int().min(1), // número de fila en la planilla (encabezado = 1)
+                name: celdaSchema,
+                identidad: celdaSchema
+            }),
+            { message: 'Enviá las filas de la planilla.' }
+        )
+            .min(1, { message: 'La planilla no tiene filas para importar.' })
+            .max(50_000, { message: 'Podés importar hasta 50.000 filas por vez.' })
+    },
+    { message: 'Enviá el nombre del archivo y las filas.' }
+);
+
+export const importacionEstadoSchema = z.enum(['procesando', 'terminada', 'fallida']);
+
+/** `data.importacion` de los eventos `progreso`. */
+export const importacionProgresoSchema = z.object({
+    id: z.string(),
+    estado: importacionEstadoSchema,
+    total: z.number().int(),
+    procesadas: z.number().int(),
+    creadas: z.number().int(),
+    yaExistian: z.number().int(),
+    invalidas: z.number().int(),
+    repetidas: z.number().int()
+});
+
+/** `data.importacion` de `fin`, `fallo` y de GET /api/contactos/importaciones/:id. */
+export const importacionSchema = importacionProgresoSchema.extend({
+    nombreArchivo: z.string(),
+    avisosOmitidos: z.number().int() // avisos que no entraron en `warnings` por pasar el máximo de 1.000
+});
+export const importacionDataSchema = z.object({ importacion: importacionSchema });
+export const importacionProgresoDataSchema = z.object({ importacion: importacionProgresoSchema });
+
+export const importacionAvisoSchema = z.object({ fila: z.number().int(), identidad: z.string(), motivo: z.string() });
+
+/** `data` de POST /api/contactos/importaciones (202) y del 409 `Importación en curso` (ahí solo trae `id`). */
+export const importacionIniciadaDataSchema = z.object({ importacion: z.object({ id: z.string(), total: z.number().int() }) });
+```
+
+Ejemplo de contacto (así viene en todas las respuestas; los campos de desactivación son `null` si está activo):
+
+```json
+{
+  "id": "6a1f0c3e-2b4d-4e8f-9a7c-1d2e3f4a5b6c",
+  "name": "María López",
+  "identidad": "0801-1997-04643",
+  "status": "desactivado",
+  "deactivationKind": "manual",
+  "deactivationReason": "Desactivado manualmente",
+  "deactivatedAt": "2026-12-09T15:04:05.123Z",
+  "origin": "importacion",
+  "createdAt": "2026-12-01T10:00:00.000Z"
+}
+```
+
+Reglas del contacto:
+- `status = 'activo'` ⇔ `deactivationKind`, `deactivationReason` y `deactivatedAt` son `null` (también lo exige un `CHECK` en la base).
+- `deactivationKind = 'manual'` lo escribe el Admin con "desactivar" (`deactivationReason` = `Desactivado manualmente`). `'premio'` lo va a escribir el sorteo de Rifas (todavía no existe; el `deactivationReason` lo arma Rifas, por ejemplo `Ganó "Smart TV" en la rifa de fin de año`).
+- `origin`: `registro` (el invitado se registró en `/`), `manual` (alta del Admin), `importacion`.
+
+### `GET /api/contactos`
+
+- **Qué hace:** lista paginada, con búsqueda y filtro de estado, más el resumen de toda la lista.
+- **Query:** `listarContactosQuerySchema`.
+  - `buscar` (opcional): busca en el nombre sin distinguir mayúsculas ni tildes (`jose` encuentra `José`) y, si trae dígitos, también en la identidad sin guiones (`0801199` encuentra `0801-1997-04643`). `%` y `_` se toman literalmente. Vacío = sin búsqueda.
+  - `estado`: `todos` (default), `activos`, `desactivados`.
+  - `pagina` (default 1) y `porPagina` (default 50, entre 1 y 100).
+- **Orden:** por nombre (sin tildes ni mayúsculas, ascendente) y después `id`: estable entre páginas.
+- **Éxito:** `200`, `data: ListarContactosData`. El **`resumen` es de toda la lista** (no cambia con `buscar` ni `estado`); `paginacion.total` es el del filtro actual. `totalPaginas` es `0` si no hay resultados. Una página más allá de la última devuelve `contactos: []` (no es error). `desactivados` incluye a los de premio (`desactivadosPorPremio` es un subconjunto).
+
+```json
+{
+  "statusCode": 200,
+  "title": "Contactos",
+  "message": "Lista de contactos.",
+  "success": true,
+  "data": {
+    "contactos": [
+      {
+        "id": "6a1f0c3e-2b4d-4e8f-9a7c-1d2e3f4a5b6c",
+        "name": "María López",
+        "identidad": "0801-1997-04643",
+        "status": "activo",
+        "deactivationKind": null,
+        "deactivationReason": null,
+        "deactivatedAt": null,
+        "origin": "registro",
+        "createdAt": "2026-12-01T10:00:00.000Z"
+      }
+    ],
+    "paginacion": { "pagina": 1, "porPagina": 50, "total": 1, "totalPaginas": 1 },
+    "resumen": { "total": 1250, "activos": 1230, "desactivados": 20, "desactivadosPorPremio": 12 }
+  }
+}
+```
+
+| Status | `title` | Cuándo | `data` |
+|---|---|---|---|
+| 400 | `Datos inválidos` | `estado` desconocido, `pagina` < 1 o no numérica, `porPagina` fuera de 1–100, `buscar` de más de 100 caracteres. | `[{ path: "estado" \| "pagina" \| "porPagina" \| "buscar", message }]` |
+
+### `POST /api/contactos`
+
+- **Body:** `crearContactoBodySchema`. Crea el contacto `activo` con `origin = 'manual'`.
+- **Éxito:** `201`, `data: ContactoData`.
+
+```json
+{
+  "statusCode": 201,
+  "title": "Contacto agregado",
+  "message": "Contacto agregado.",
+  "success": true,
+  "data": { "contacto": { "id": "6a1f0c3e-2b4d-4e8f-9a7c-1d2e3f4a5b6c", "name": "María López", "identidad": "0801-1997-04643", "status": "activo", "deactivationKind": null, "deactivationReason": null, "deactivatedAt": null, "origin": "manual", "createdAt": "2026-12-09T15:04:05.123Z" } }
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Nombre de menos de 2 o más de 100 caracteres, identidad con formato inválido, body que no es un objeto. | `[{ path: "name" \| "identidad" \| "", message }]` (mensajes como en el registro; con body vacío un elemento con `path: ""` y `Enviá el nombre y la identidad.`) |
+| 409 | `Identidad repetida` | `Ya hay un contacto con esa identidad: María López.` | Ya existe un contacto con esa identidad (en cualquier formato). Sin carreras: nunca es un `500`. | `{ "path": ["identidad"] }` (el frontend lo pone como error del campo `identidad`) |
+
+```json
+{
+  "message": "Ya hay un contacto con esa identidad: María López.",
+  "data": { "path": ["identidad"] },
+  "title": "Identidad repetida",
+  "success": false,
+  "statusCode": 409
+}
+```
+
+### `PATCH /api/contactos/:id`
+
+- **Params:** `contactoIdParamsSchema`. **Body:** `editarContactoBodySchema` (al menos uno de `name`, `identidad`; el que no viene no cambia). No toca el estado ni el origen.
+- **Éxito:** `200`, `title: "Contacto actualizado"`, `message: "Contacto actualizado."`, `data: ContactoData` (con el contacto ya actualizado).
+- **Errores:**
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `id` no es uuid (`path: "id"`), nombre o identidad inválidos, body vacío (`path: ""`, `Enviá el nombre o la identidad.`). | `[{ path, message }]` |
+| 404 | `Contacto no encontrado` | `Puede que lo hayan eliminado. Actualizá la lista.` | No existe un contacto con ese id. | `null` |
+| 409 | `Identidad repetida` | `Ya hay un contacto con esa identidad: {nombre}.` | La identidad es de **otro** contacto (la propia no da conflicto). | `{ "path": ["identidad"] }` |
+
+### `POST /api/contactos/:id/desactivar`
+
+- **Params:** `contactoIdParamsSchema`. Sin body. Deja `status = 'desactivado'`, `deactivationKind = 'manual'`, `deactivationReason = 'Desactivado manualmente'`, `deactivatedAt = ahora`.
+- **Éxito:** `200`, `title: "Contacto desactivado"`, `message: "Contacto desactivado."`, `data: ContactoData`.
+- **Errores:** `400` (id inválido), `404 Contacto no encontrado` (igual que arriba) y:
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 409 | `Ya está desactivado` | `Este contacto ya estaba desactivado.` | Ya estaba desactivado (no se pisa el motivo, por ejemplo el de un premio). | `null` |
+
+### `POST /api/contactos/:id/reactivar`
+
+- **Params:** `contactoIdParamsSchema`. **Body (opcional):** `reactivarContactoBodySchema`, `{ confirmar?: boolean }`. Limpia `status`, `deactivationKind`, `deactivationReason` y `deactivatedAt`.
+- Si el contacto está desactivado por **premio** (`deactivationKind = 'premio'`), hace falta `confirmar: true`: sin él, `409` con `data.requiereConfirmacion`. El frontend muestra un `AlertDialog` con el `message` y `motivo` y, si el Admin acepta, repite el request con `{ "confirmar": true }`. Para los desactivados a mano no se pide confirmación.
+- **Éxito:** `200`, `title: "Contacto reactivado"`, `message: "Contacto reactivado."`, `data: ContactoData`.
+- **Errores:** `400`, `404 Contacto no encontrado` y:
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 409 | `Confirmación necesaria` | `{nombre} ganó un premio. Si lo reactivás, vuelve a entrar en los sorteos.` | `deactivationKind = 'premio'` y no vino `confirmar: true`. | `{ "requiereConfirmacion": true, "motivo": "<deactivationReason>" }` |
+| 409 | `Ya está activo` | `Este contacto ya estaba activo.` | Ya estaba activo. | `null` |
+
+```json
+{
+  "message": "Ana Pérez ganó un premio. Si lo reactivás, vuelve a entrar en los sorteos.",
+  "data": { "requiereConfirmacion": true, "motivo": "Ganó \"Smart TV\" en la rifa de fin de año" },
+  "title": "Confirmación necesaria",
+  "success": false,
+  "statusCode": 409
+}
+```
+
+### `DELETE /api/contactos/:id`
+
+- **Params:** `contactoIdParamsSchema`. Borra el contacto; sus sesiones de dispositivo se borran con él (el token de ese teléfono pasa a responder `401` en `GET /api/participantes/me`).
+- **Éxito:** `200`, `title: "Contacto eliminado"`, `message: "Contacto eliminado."`, `data: null`.
+- **Errores:** `400`, `404 Contacto no encontrado` y:
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 409 | `No se puede eliminar` | `Este contacto tiene un premio asignado. Desactivalo en su lugar.` | La base rechaza el borrado por una clave foránea (ganadores de Rifas, a futuro). | `null` |
+
+### Importación masiva
+
+**Flujo que sigue el frontend:** el navegador lee el Excel/CSV y manda **todas las filas crudas** en un solo `POST` → recibe `202` con el `id` → abre el stream SSE de esa importación y muestra el avance → al llegar `fin`, refresca la lista y muestra el resumen y los avisos.
+
+#### Ciclo de vida
+
+1. `POST /api/contactos/importaciones` valida el body completo (nombre de archivo y 1–50.000 filas). Si hay otra importación en curso: `409`. Si no, crea la importación en memoria (`estado: 'procesando'`) y responde `202` **antes** de procesar.
+2. En segundo plano procesa por **lotes de 500 filas**. Cada fila se valida con los esquemas de la fase 4 (nombre e identidad). La **primera** aparición de una identidad dentro del archivo gana; las siguientes son `repetidas`. Las filas válidas se insertan con `origin = 'importacion'` (una transacción por lote, `ON CONFLICT (identidad) DO NOTHING`): las que ya existían en la lista cuentan como `yaExistian` y **el contacto existente no se toca** (ni nombre ni estado ni origen). Entre lote y lote se cede el event loop (el resto de la API sigue respondiendo).
+3. Termina en `terminada` (aunque haya filas inválidas: esas solo se avisan) o en `fallida` (error inesperado; lo creado hasta ese momento **queda** en la lista).
+4. El estado **vive en la memoria del backend** (corre en una sola instancia) y se conserva **15 minutos** después de terminar; pasado ese tiempo, el `id` responde `404`.
+5. **Una sola importación a la vez.** Mientras una está `procesando`, otro `POST` responde `409` con el `id` de la que corre (el frontend se reengancha a su stream).
+6. **Si el backend se reinicia a mitad de camino** se pierde el estado (el `id` responde `404` y el stream se corta): lo creado hasta ahí queda en la lista y **reimportar el mismo archivo es seguro**, porque lo existente se saltea (`yaExistian`).
+
+**Contadores:** `procesadas = creadas + yaExistian + invalidas + repetidas` (al terminar cada lote). `total` = cantidad de filas enviadas.
+
+**Avisos (`warnings`):** una entrada por fila **inválida o repetida**, `{ fila, identidad, motivo }`, en el orden del archivo. `fila` es el número de la planilla que mandó el frontend. `identidad` es el valor tal como vino (recortado) si es inválida, o ya normalizada si es repetida. Motivos posibles (texto fijo en español):
+
+| `motivo` | Cuándo |
+|---|---|
+| `Identidad inválida` | La identidad no cumple el formato (se avisa esta aunque el nombre también falle). |
+| `Nombre vacío o muy corto` | El nombre tiene menos de 2 caracteres. |
+| `Nombre demasiado largo` | El nombre tiene más de 100 caracteres. |
+| `Repetida en la fila 12` | Esa identidad ya apareció antes en el archivo (el número es la fila original que ganó). |
+
+Las filas que **ya existían** en la lista **no** se listan (solo se cuentan en `yaExistian`): reimportar la lista completa no devuelve miles de avisos. Máximo **1.000 avisos**; si hay más, el resto se cuenta en `importacion.avisosOmitidos`.
+
+#### `POST /api/contactos/importaciones`
+
+- **Body:** `importarContactosBodySchema`. **Esta ruta acepta hasta 10 MB de JSON** (el resto de la API sigue en 1 MB). Los valores llegan crudos: una celda puede ser texto, número o `null`/ausente (se trata como vacía).
+- **Éxito:** `202`, `title: "Importación iniciada"`, `message: "Importación iniciada."`, `data: ImportacionIniciadaData`.
+
+```json
+{
+  "statusCode": 202,
+  "title": "Importación iniciada",
+  "message": "Importación iniciada.",
+  "success": true,
+  "data": { "importacion": { "id": "0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b", "total": 12000 } }
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Sin `nombreArchivo`, `filas` ausente o vacía (`path: "filas"`, `La planilla no tiene filas para importar.`), más de 50.000 filas (`Podés importar hasta 50.000 filas por vez.`), una fila sin `fila` numérica (`path: "filas.3.fila"`). | `[{ path, message }]` |
+| 409 | `Importación en curso` | `Esperá a que termine la importación anterior.` | Ya hay una `procesando`. | `{ "importacion": { "id": "..." } }` |
+| 413 | `Solicitud demasiado grande` | `El cuerpo de la solicitud supera el tamaño permitido.` | El JSON pasa de 10 MB. | `null` |
+
+```json
+{
+  "message": "Esperá a que termine la importación anterior.",
+  "data": { "importacion": { "id": "0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b" } },
+  "title": "Importación en curso",
+  "success": false,
+  "statusCode": 409
+}
+```
+
+#### `GET /api/contactos/importaciones/:id`
+
+- **Qué hace:** el mismo estado que el stream, como `ApiResponse` normal. El frontend lo usa si el stream se corta y para que un `401` pase por Axios y abra el modal de sesión expirada. `warnings` trae los avisos acumulados hasta ese momento (en una `procesando`, los de los lotes ya procesados).
+- **Éxito:** `200`, `title: "Importación"`, `data: ImportacionData` (cualquier `estado`, incluida `fallida`).
+- **Errores:** `404 Importación no encontrada` / `Puede que haya vencido o que el servidor se haya reiniciado.` (`data: null`).
+
+```json
+{
+  "statusCode": 200,
+  "title": "Importación",
+  "message": "Procesadas 12000 de 12000 filas.",
+  "success": true,
+  "data": {
+    "importacion": {
+      "id": "0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b",
+      "nombreArchivo": "contactos.xlsx",
+      "estado": "terminada",
+      "total": 12000,
+      "procesadas": 12000,
+      "creadas": 11500,
+      "yaExistian": 480,
+      "invalidas": 12,
+      "repetidas": 8,
+      "avisosOmitidos": 0
+    }
+  },
+  "warnings": [
+    { "fila": 15, "identidad": "0801-1997-0464", "motivo": "Identidad inválida" },
+    { "fila": 230, "identidad": "0801-1990-00001", "motivo": "Repetida en la fila 12" }
+  ]
+}
+```
+
+#### `GET /api/contactos/importaciones/:id/eventos` (SSE)
+
+- **Acceso:** Admin (la cookie viaja con `new EventSource(url, { withCredentials: true })`; con el proxy de Vite en dev es el mismo origen). Los errores **antes** de abrir el stream son `ApiError` JSON normales: `401 Sesión expirada` y `404 Importación no encontrada` (`Puede que haya vencido o que el servidor se haya reiniciado.`). `EventSource` no deja leer el cuerpo: ante un error de conexión, el frontend consulta `GET /api/contactos/importaciones/:id` (que sí pasa por Axios) para distinguir el `401`/`404`.
+- **Headers de la respuesta:** `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `Connection: keep-alive`, `X-Accel-Buffering: no`.
+- **Eventos.** Cada evento trae `event:` (nombre), `id:` (entero incremental por conexión, desde 1) y `data:` (**una línea** de JSON con el cuerpo `ApiResponse`/`ApiError` completo, con `statusCode`, `title`, `message`, `success`, `data`). Al conectarse, el servidor manda **enseguida** el estado actual (un `progreso` si sigue `procesando`; `fin` o `fallo` si ya terminó).
+
+| Evento | Cuándo | Cuerpo (`data` del evento) |
+|---|---|---|
+| `progreso` | Al conectarse (si sigue procesando) y después de **cada lote**. | `ApiResponse` `200` `Importando contactos`, message `Procesadas {procesadas} de {total} filas.`, `data: { importacion: ImportacionProgreso }` |
+| `fin` | La importación terminó. Después el servidor **cierra** el stream. | `ApiResponse` `200` `Importación terminada`, message (ver abajo), `data: ImportacionData`, `warnings: ImportacionAviso[]` |
+| `fallo` | Error inesperado a mitad de camino. Lo creado queda. Después el servidor cierra el stream. | `ApiError` `500` `La importación se interrumpió`, message `Se agregaron {creadas} contactos antes de que se interrumpiera. Podés volver a importar el mismo archivo: lo que ya existe se saltea.`, `data: ImportacionData` (con lo creado hasta ahí), sin `warnings` |
+
+No existe un evento llamado `error` (chocaría con el evento de conexión de `EventSource`). Cada ~15 segundos el servidor manda un comentario `: ping` (sin `event:` ni `data:`; `EventSource` lo ignora) para que nginx y los proxies no cierren la conexión inactiva.
+
+**Mensaje de `fin`:** `Se agregaron {creadas} contactos. {yaExistian} ya existían y {invalidas + repetidas} filas se saltearon.`, en singular/plural y **sin las partes en cero**:
+- `Se agregaron 11500 contactos. 480 ya existían y 20 filas se saltearon.`
+- `Se agregó 1 contacto. 1 ya existía y 1 fila se salteó.`
+- `Se agregaron 30 contactos. 5 ya existían.`
+- `Se agregaron 30 contactos.`
+- `No se agregó ningún contacto. 480 ya existían.`
+- `No se agregó ningún contacto.` (por ejemplo si todas las filas eran inválidas, junto con las filas salteadas: `No se agregó ningún contacto. 20 filas se saltearon.`)
+
+**Ejemplo crudo del stream** (lo que se ve con `curl -N`; los `data:` van en una sola línea, acá se cortan por legibilidad):
+
+```
+event: progreso
+id: 1
+data: {"statusCode":200,"title":"Importando contactos","message":"Procesadas 500 de 1200 filas.","success":true,"data":{"importacion":{"id":"0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b","estado":"procesando","total":1200,"procesadas":500,"creadas":490,"yaExistian":6,"invalidas":3,"repetidas":1}}}
+
+event: progreso
+id: 2
+data: {"statusCode":200,"title":"Importando contactos","message":"Procesadas 1000 de 1200 filas.","success":true,"data":{"importacion":{"id":"0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b","estado":"procesando","total":1200,"procesadas":1000,"creadas":985,"yaExistian":9,"invalidas":4,"repetidas":2}}}
+
+: ping
+
+event: fin
+id: 3
+data: {"statusCode":200,"title":"Importación terminada","message":"Se agregaron 1180 contactos. 11 ya existían y 9 filas se saltearon.","success":true,"data":{"importacion":{"id":"0b7c1e52-3f0a-4d56-8a5e-9c1f2d3e4a5b","nombreArchivo":"contactos.xlsx","estado":"terminada","total":1200,"procesadas":1200,"creadas":1180,"yaExistian":11,"invalidas":6,"repetidas":3,"avisosOmitidos":0}},"warnings":[{"fila":15,"identidad":"0801-1997-0464","motivo":"Identidad inválida"}]}
+
+```
+
+Después de `fin` (o `fallo`) el servidor cierra la conexión: `EventSource` intentaría reconectar, así que el frontend tiene que llamar `close()` apenas recibe `fin` o `fallo`. Si se reconecta a una importación ya terminada, recibe `fin` directo y el cierre.
+
+### Datos de prueba y modo mocks
+
+- Hace falta la cookie de admin (login con el usuario inicial, fase 3). Un archivo de prueba mínimo es `{"nombreArchivo":"prueba.csv","filas":[{"fila":2,"name":"Ana Pérez","identidad":"0801199900001"},{"fila":3,"name":"X","identidad":"123"}]}`: crea 1 contacto y avisa 1 fila (`Identidad inválida`; el nombre de 1 letra no se avisa, porque se avisa primero la identidad).
+- En mocks (MSW): los handlers pueden devolver los ejemplos de arriba; para el stream, un handler que emita los eventos con los `data` de ejemplo.
+
+**Probar a mano** (backend en `localhost:3000`; la cookie sale del login con las credenciales `ADMIN_INITIAL_*` del `.env`):
+
+```bash
+curl -i -c cookies.txt -H 'content-type: application/json' -d '{"username":"<ADMIN_INITIAL_USERNAME>","password":"<ADMIN_INITIAL_PASSWORD>"}' http://localhost:3000/api/auth/login
+curl -b cookies.txt 'http://localhost:3000/api/contactos?buscar=jose&estado=activos&pagina=1&porPagina=50'
+curl -b cookies.txt -H 'content-type: application/json' -d '{"name":"Ana Pérez","identidad":"0801199900001"}' http://localhost:3000/api/contactos
+curl -b cookies.txt -X PATCH -H 'content-type: application/json' -d '{"name":"Ana P."}' http://localhost:3000/api/contactos/<id>
+curl -b cookies.txt -X POST http://localhost:3000/api/contactos/<id>/desactivar
+curl -b cookies.txt -X POST -H 'content-type: application/json' -d '{"confirmar":true}' http://localhost:3000/api/contactos/<id>/reactivar
+curl -b cookies.txt -X DELETE http://localhost:3000/api/contactos/<id>
+curl -b cookies.txt -H 'content-type: application/json' -d @importacion.json http://localhost:3000/api/contactos/importaciones
+curl -N -b cookies.txt http://localhost:3000/api/contactos/importaciones/<importacionId>/eventos
+curl -b cookies.txt http://localhost:3000/api/contactos/importaciones/<importacionId>
+```

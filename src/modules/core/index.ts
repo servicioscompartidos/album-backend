@@ -7,3 +7,4 @@ export { requireAdmin } from './require-admin.js';
 export { requireParticipant } from './require-participant.js';
 export { ensureInitialAdmin } from './service.js';
 export type { Participante, SessionAdmin } from './validators.js';
+export type { ImportManagerOptions } from './contact-import.js';

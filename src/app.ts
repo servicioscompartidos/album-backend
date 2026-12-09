@@ -3,7 +3,8 @@ import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
-import { createCoreRouter } from './modules/core/index.js';
+import { createCoreRouter, type ImportManagerOptions } from './modules/core/index.js';
+import { IMPORT_PATH } from './modules/core/contact-routes.js';
 import { photosRouter } from './modules/photos/index.js';
 import { rafflesRouter } from './modules/raffles/index.js';
 import { errorHandler } from './shared/http/error-handler.js';
@@ -14,6 +15,8 @@ import { httpLogger } from './shared/logger.js';
 export type CreateAppOptions = {
     /** Routers extra montados bajo `/api` antes del 404 (solo para pruebas). */
     extraRouters?: Router[];
+    /** Ajustes de la importación de contactos (tamaño de lote, retención): solo para pruebas. */
+    importOptions?: ImportManagerOptions;
 };
 
 /** Arma la app de Express sin llamar a `listen` (así se puede testear con supertest). */
@@ -26,12 +29,20 @@ export function createApp(options: CreateAppOptions = {}): Express {
     app.use(httpLogger);
     app.use(helmet());
     app.use(cors({ origin: env.CORS_ORIGINS, credentials: true }));
-    app.use(express.json({ limit: '1mb' }));
+    // La importación de contactos trae su propio parser (10 MB): el global la saltea.
+    const jsonParser = express.json({ limit: '1mb' });
+    app.use((req, res, next) => {
+        if (req.method === 'POST' && req.path.replace(/\/+$/, '') === IMPORT_PATH) {
+            next();
+            return;
+        }
+        jsonParser(req, res, next);
+    });
     // Sin secreto: la cookie de sesión del Admin trae su propia firma (src/modules/core/session.ts).
     app.use(cookieParser());
 
     const api = express.Router();
-    api.use(createCoreRouter());
+    api.use(createCoreRouter({ import: options.importOptions }));
     api.use(photosRouter);
     api.use(rafflesRouter);
     for (const router of options.extraRouters ?? []) {

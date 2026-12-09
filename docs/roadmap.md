@@ -16,7 +16,7 @@ Lista de features y fases del proyecto, con su estado. Se actualiza al cerrar ca
 | 2. Despliegue | Docker, Portainer (stacks `album-backend-prod` y `album-frontend-prod`), CI/CD en GitHub Actions con runner propio, solo producción, migrator en cada deploy. | `feature-1-fase-2-despliegue.md`, `docs/despliegue.md` | ✅ 2026-12-08 |
 | 3. Login del Admin | Tabla de admins y admin inicial, argon2id, sesión en cookie firmada de 12 h, límite de 5 intentos fallidos por minuto, `requireAdmin`. Frontend migrado a la arquitectura del kit (`docs/frontend-arquitectura.md`), `/admin/login`, guard de `/admin` y `/sorteo`, modal "Sesión expirada". | `feature-1-fase-3-auth*.md` | ✅ 2026-12-08 |
 | 4. Registro del invitado | Tablas `contacts` (nombre + identidad única) y `device_sessions`, `POST /api/participantes/registro`, `GET /api/participantes/me`, `requireParticipant`. `/` con el formulario (y el listado con registro), guard de las páginas del evento. Diseño nuevo: foto de la estación, nubes WebGL, tarjeta de vidrio. | `feature-1-fase-4-registro*.md` | ✅ 2026-12-08 |
-| 5. Contactos del Admin | Pantalla `/admin/contactos`: lista con resumen, búsqueda y filtros, alta, edición, desactivar y reactivar, eliminar (si no ganó un premio) e importación. | — | ⏳ |
+| 5. Contactos del Admin | Pantalla `/admin/contactos`: lista con resumen, búsqueda y filtros, alta, edición, desactivar y reactivar, eliminar (si no ganó un premio) e importación de Excel o CSV en segundo plano, con el avance por SSE. | `feature-1-fase-5-contactos*.md` | ⏳ |
 
 ## Feature 2: Fotos 💡
 

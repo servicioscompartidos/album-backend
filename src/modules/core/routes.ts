@@ -2,14 +2,16 @@ import { Router } from 'express';
 import { ApiResponse } from '../../shared/http/api-response.js';
 import { send } from '../../shared/http/send.js';
 import { createAuthRouter } from './auth-routes.js';
+import type { ImportManagerOptions } from './contact-import.js';
+import { createContactRouter } from './contact-routes.js';
 import { createParticipantRouter } from './participant-routes.js';
 import { getHealth, getLiveness } from './service.js';
 
 /**
- * Router del módulo Core: health, autenticación del Admin y registro del participante.
+ * Router del módulo Core: health, autenticación del Admin, registro del participante y contactos del Admin.
  * Una instancia nueva por app (el login y el registro tienen su propio contador).
  */
-export function createCoreRouter(): Router {
+export function createCoreRouter(options: { import?: ImportManagerOptions } = {}): Router {
     const coreRouter = Router();
 
     /** GET /api/health/live — liveness puro (contrato: docs/api/contratos.md#fase-1-health). */
@@ -60,6 +62,9 @@ export function createCoreRouter(): Router {
 
     /** /api/participantes/* — registro y me (contrato: docs/api/contratos.md#fase-4-registro-del-invitado). */
     coreRouter.use(createParticipantRouter());
+
+    /** /api/contactos/* — gestión de contactos e importación del Admin (contrato: docs/api/contratos.md#fase-5-contactos-del-admin). */
+    coreRouter.use(createContactRouter(options.import));
 
     return coreRouter;
 }
