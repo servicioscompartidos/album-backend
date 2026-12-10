@@ -7,6 +7,7 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import multer, { MulterError } from 'multer';
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import { ApiError, ApiResponse } from '../../shared/http/api-response.js';
 import { validationError } from '../../shared/http/errors.js';
 import { send } from '../../shared/http/send.js';
@@ -15,23 +16,41 @@ import {
     participantNotFound,
     requireAdmin,
     requireParticipant,
+    renderQr,
     resolveEventEntry,
     type EventEntry,
     type Participante
 } from '../core/index.js';
+import { streamAlbum } from './album-stream.js';
 import { UnsupportedImageError } from './image-processing.js';
 import { findVisiblePhoto } from './repository.js';
-import { editarDescripcion, eliminarFoto, getAlbumConfig, isUuid, photoNotFound, subirFoto } from './service.js';
+import {
+    detalleFoto,
+    editarDescripcion,
+    eliminarFoto,
+    getAlbumConfig,
+    isUuid,
+    listarFotos,
+    nombreDeDescarga,
+    photoNotFound,
+    subirFoto
+} from './service.js';
 import { absolutePath } from './storage.js';
 import {
     DESCRIPTION_MESSAGE,
     MAX_PHOTO_BYTES,
     PHOTO_FILE_MESSAGE,
+    albumStreamQuerySchema,
     editarFotoBodySchema,
     fotoIdParamsSchema,
+    fotoParamsSchema,
+    fotoQrQuerySchema,
+    listarFotosQuerySchema,
     subirFotoBodySchema,
     type AlbumConfigData,
-    type FotoData
+    type DetalleFotoData,
+    type FotoData,
+    type ListarFotosData
 } from './validators.js';
 
 /** Subidas permitidas por teléfono (por el hash del token, no por IP) dentro de la ventana. */
@@ -84,6 +103,10 @@ const attachFile: RequestHandler = (req, _res, next) => {
     next();
 };
 
+/** `validate` de la query tipado para encadenarlo con los middlewares del participante (el valor sale con `parsedQuery`). */
+const validateQuery = (schema: z.ZodType): RequestHandler => validate({ query: schema });
+const parsedQuery = <S extends z.ZodType>(req: Request, _schema: S): z.output<S> => req.query as unknown as z.output<S>;
+
 const uploadBodySchema = subirFotoBodySchema.extend({
     foto: z.instanceof(Buffer, { message: PHOTO_FILE_MESSAGE })
 });
@@ -105,6 +128,10 @@ async function sendImage(req: Request, res: Response, next: NextFunction, kind: 
             'Cache-Control': 'private, max-age=3600',
             'X-Content-Type-Options': 'nosniff'
         });
+        if (kind === 'imagen' && req.query['descargar'] === '1') {
+            const filename = await nombreDeDescarga(photo);
+            if (filename !== null) res.set('Content-Disposition', `attachment; filename="${filename}"`);
+        }
         await pipeline(createReadStream(file), res);
     } catch (error) {
         if (res.headersSent) {
@@ -228,6 +255,73 @@ export function createPhotosRouter(): Router {
                     data: { foto }
                 })
             );
+        }
+    );
+
+    /** GET /api/album/:slug/fotos — fotos visibles del evento, con cursor (el más reciente primero). */
+    router.get(
+        '/album/:slug/fotos',
+        requireParticipant,
+        resolveEntry,
+        validateQuery(listarFotosQuerySchema),
+        async (req, res) => {
+            const data = await listarFotos(entryOf(res), parsedQuery(req, listarFotosQuerySchema));
+            send(
+                res,
+                new ApiResponse<ListarFotosData>({
+                    statusCode: 200,
+                    title: 'Fotos del álbum',
+                    message: 'Fotos del evento, de la más reciente a la más vieja.',
+                    data
+                })
+            );
+        }
+    );
+
+    /** GET /api/album/:slug/eventos — SSE con los cambios del álbum (el token va en el header, nunca en la URL). */
+    router.get(
+        '/album/:slug/eventos',
+        requireParticipant,
+        resolveEntry,
+        validateQuery(albumStreamQuerySchema),
+        async (req, res) => {
+            const header = req.get('last-event-id')?.trim();
+            const fromHeader = header !== undefined && /^\d{1,15}$/.test(header) ? Number(header) : undefined;
+            await streamAlbum(res, entryOf(res).eventId, fromHeader ?? parsedQuery(req, albumStreamQuerySchema).desde);
+        }
+    );
+
+    /** GET /api/fotos/:fotoId — el detalle con las vecinas (participante en la lista del evento de la foto). */
+    router.get('/fotos/:fotoId', requireParticipant, async (req, res) => {
+        const data = await detalleFoto(participanteDe(req).id, String(req.params['fotoId']));
+        send(
+            res,
+            new ApiResponse<DetalleFotoData>({
+                statusCode: 200,
+                title: 'Foto',
+                message: 'Detalle de la foto.',
+                data
+            })
+        );
+    });
+
+    /** GET /api/fotos/:fotoId/qr — QR de la página de la foto (público por id; una oculta da 404). */
+    router.get(
+        '/fotos/:fotoId/qr',
+        validate({ params: fotoParamsSchema, query: fotoQrQuerySchema }),
+        async (req, res) => {
+            const fotoId = String(req.params['fotoId']);
+            const photo = isUuid(fotoId) ? await findVisiblePhoto(fotoId) : null;
+            if (photo === null) throw photoNotFound();
+            const url = `${env.PUBLIC_BASE_URL.replace(/\/+$/, '')}/f/${photo.id}`;
+            res.status(200)
+                .set({
+                    'Content-Type': req.query.formato === 'svg' ? 'image/svg+xml' : 'image/png',
+                    'Content-Disposition': 'inline',
+                    'Cache-Control': 'private, max-age=3600',
+                    'X-Content-Type-Options': 'nosniff'
+                })
+                .send(await renderQr(url, req.query.formato));
         }
     );
 

@@ -4,8 +4,11 @@ import type { Response } from 'express';
 export const SSE_PING_INTERVAL_MS = 15_000;
 
 export type SseStream = {
-    /** Escribe un evento: `event:` + `id:` (incremental, desde 1) + `data:` (JSON en una sola línea). */
-    send: (event: string, data: unknown) => void;
+    /**
+     * Escribe un evento: `event:` + `id:` + `data:` (JSON en una sola línea). El `id` es el que se pasa o, si no,
+     * uno incremental del stream (desde 1).
+     */
+    send: (event: string, data: unknown, id?: number) => void;
     /** Cierra el stream desde el servidor (limpia el intervalo y los listeners). */
     close: () => void;
     /** `true` cuando el cliente se desconectó o ya se llamó a `close()`. */
@@ -16,6 +19,8 @@ export type OpenSseOptions = {
     /** Se llama una sola vez cuando el stream termina (el cliente se fue o se llamó a `close()`). */
     onClose?: () => void;
     pingIntervalMs?: number;
+    /** Si viene, manda `retry: <ms>` al abrir (cuánto espera el cliente antes de reconectar). */
+    retryMs?: number;
 };
 
 /**
@@ -32,6 +37,7 @@ export function openSse(res: Response, options: OpenSseOptions = {}): SseStream 
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
+    if (options.retryMs !== undefined) res.write(`retry: ${options.retryMs}\n\n`);
 
     let closed = false;
     let lastId = 0;
@@ -52,10 +58,10 @@ export function openSse(res: Response, options: OpenSseOptions = {}): SseStream 
     res.on('close', cleanup);
 
     return {
-        send(event, data) {
+        send(event, data, id) {
             if (closed) return;
             lastId += 1;
-            res.write(`event: ${event}\nid: ${lastId}\ndata: ${JSON.stringify(data)}\n\n`);
+            res.write(`event: ${event}\nid: ${id ?? lastId}\ndata: ${JSON.stringify(data)}\n\n`);
         },
         close() {
             if (closed) return;

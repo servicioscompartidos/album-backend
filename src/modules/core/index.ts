@@ -5,9 +5,16 @@
 export { createCoreRouter } from './routes.js';
 export { requireAdmin } from './require-admin.js';
 export { participantNotFound, requireParticipant } from './require-participant.js';
-export { getParticipantAuthors, resolveEventEntry, type EventEntry } from './event-participant-service.js';
+export {
+    getEventSlug,
+    getParticipantAuthors,
+    resolveEventEntry,
+    resolveEventEntryById,
+    type EventEntry
+} from './event-participant-service.js';
 /** Tablas que Fotos y Rifas referencian solo para sus FK (los datos se leen por el servicio de Core). */
 export { eventParticipants, events } from './schema.js';
+export { renderQr } from './event-service.js';
 export { ensureInitialAdmin } from './service.js';
 export type { Participante, SessionAdmin } from './validators.js';
 export type { ImportManagerOptions } from './event-participant-import.js';

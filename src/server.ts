@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { closeDb } from './db/client.js';
 import { ensureInitialAdmin } from './modules/core/index.js';
+import { startAlbumRetention } from './modules/photos/index.js';
 import { logger } from './shared/logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -15,6 +16,9 @@ try {
     await closeDb().catch(() => undefined);
     process.exit(1);
 }
+
+// Purga el registro de cambios del álbum al arrancar y cada hora (sin bloquear el arranque).
+startAlbumRetention();
 
 const app = createApp();
 

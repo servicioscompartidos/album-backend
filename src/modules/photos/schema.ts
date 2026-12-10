@@ -1,4 +1,4 @@
-import { index, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigserial, index, integer, pgEnum, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { eventParticipants, events } from '../core/index.js';
 
 /**
@@ -40,3 +40,35 @@ export const photos = pgTable(
 );
 
 export type PhotoRow = typeof photos.$inferSelect;
+
+/** Tipos de cambio del álbum (los eventos SSE). */
+export const albumChangeType = pgEnum('album_change_type', [
+    'foto-nueva',
+    'foto-actualizada',
+    'foto-oculta',
+    'foto-visible',
+    'foto-eliminada'
+]);
+
+/**
+ * Registro de cambios del álbum: su `id` es el id del evento SSE y permite reconectar con `Last-Event-ID`
+ * sin perder nada. `photo_id` no tiene FK: la foto eliminada ya no existe. Se conservan 48 horas.
+ */
+export const albumChanges = pgTable(
+    'album_changes',
+    {
+        id: bigserial('id', { mode: 'number' }).primaryKey(),
+        eventId: uuid('event_id')
+            .notNull()
+            .references(() => events.id, { onDelete: 'cascade' }),
+        type: albumChangeType('type').notNull(),
+        photoId: uuid('photo_id').notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+    },
+    (table) => [
+        index('album_changes_event_id_idx').on(table.eventId, table.id),
+        index('album_changes_created_at_idx').on(table.createdAt)
+    ]
+);
+
+export type AlbumChangeRow = typeof albumChanges.$inferSelect;

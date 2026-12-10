@@ -122,14 +122,16 @@ export async function eliminarEvento(id: string): Promise<void> {
     }
 }
 
-/** QR del evento (negro sobre blanco, margen 2, corrección M). Se genera en el momento. */
+/** Opciones del QR: negro sobre blanco, margen 2, corrección M (PNG de 1024 px). Las usan el QR del evento y el de cada foto. */
+export async function renderQr(url: string, formato: 'png' | 'svg'): Promise<Buffer | string> {
+    const common = { margin: 2, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#FFFFFF' } } as const;
+    if (formato === 'svg') return QRCode.toString(url, { ...common, type: 'svg' });
+    return QRCode.toBuffer(url, { ...common, type: 'png', width: 1024 });
+}
+
+/** QR del evento. Se genera en el momento. */
 export async function generarQr(id: string, formato: 'png' | 'svg'): Promise<{ body: Buffer | string; slug: string }> {
     const row = await findEventById(id);
     if (row === null) throw eventNotFound();
-    const url = eventUrl(row.slug);
-    const common = { margin: 2, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#FFFFFF' } } as const;
-    if (formato === 'svg') {
-        return { body: await QRCode.toString(url, { ...common, type: 'svg' }), slug: row.slug };
-    }
-    return { body: await QRCode.toBuffer(url, { ...common, type: 'png', width: 1024 }), slug: row.slug };
+    return { body: await renderQr(eventUrl(row.slug), formato), slug: row.slug };
 }

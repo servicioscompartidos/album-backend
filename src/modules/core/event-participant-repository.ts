@@ -375,7 +375,10 @@ export type EventForContact = {
  * El evento por slug con el participante de la persona (una sola consulta con `LEFT JOIN`).
  * `null` si no hay evento con ese slug; `participantId` y `ticketNumber` son `null` si la persona no está en su lista.
  */
-export async function findEventForContact(slug: string, contactId: string): Promise<EventForContact | null> {
+export async function findEventForContact(
+    by: { slug: string } | { id: string },
+    contactId: string
+): Promise<EventForContact | null> {
     const [row] = await db
         .select({
             eventId: events.id,
@@ -391,7 +394,7 @@ export async function findEventForContact(slug: string, contactId: string): Prom
             eventParticipants,
             and(eq(eventParticipants.eventId, events.id), eq(eventParticipants.contactId, contactId))
         )
-        .where(eq(events.slug, slug))
+        .where('slug' in by ? eq(events.slug, by.slug) : eq(events.id, by.id))
         .limit(1);
     return row ?? null;
 }

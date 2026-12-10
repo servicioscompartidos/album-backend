@@ -2228,3 +2228,222 @@ curl -o miniatura.jpg http://localhost:3000/api/fotos/<fotoId>/miniatura
 curl -o imagen.jpg http://localhost:3000/api/fotos/<fotoId>/imagen
 curl -i -b cookies.txt -X DELETE http://localhost:3000/api/fotos/<fotoId>
 ```
+
+## Feature 3, fase 2: álbum en tiempo real
+
+Pantallas: **`/evento/<slug>`** (el álbum: grilla con scroll infinito y tiempo real) y **`/f/<fotoId>`** (el detalle de una foto, también destino del QR de la foto). Módulo: `photos` (`src/modules/photos`).
+
+### Reglas generales
+
+- **Quién ve el álbum:** el participante **en la lista del evento** (header `X-Device-Token`, `requireParticipant`). Las rutas de `/api/album/:slug/...` comparten los mismos `401` / `404` / `403` de la fase 1 (`Registro no encontrado`, `Evento no disponible`, `No estás en la lista`), siempre en JSON y **antes** de abrir el stream. Las fotos **ocultas** (`hidden_at`) no aparecen en la lista, ni en el detalle, ni como vecinas, ni en la imagen o el QR: solo las ve el Admin (fase 3).
+- **El token solo viaja en el header `X-Device-Token`**, también en el stream: el backend **no** lo acepta por query string ni por cookie. `EventSource` no puede mandar headers, así que el frontend lee el stream con `fetch` (cuerpo en streaming) y un parser SSE propio, y manda `Last-Event-ID` a mano al reconectar.
+- **Orden del álbum:** de la más reciente a la más vieja (`created_at desc, id desc`).
+
+### Esquemas
+
+Copiados textual de `src/modules/photos/validators.ts` (sección "Fase 2"). `fotoSchema` es el de la fase 1.
+
+```ts
+export const ALBUM_PAGE_DEFAULT = 30;
+export const ALBUM_PAGE_MAX = 60;
+export const CURSOR_MESSAGE = 'El cursor no es válido.';
+export const LIMIT_MESSAGE = 'El límite tiene que ser un número entre 1 y 60.';
+export const SINCE_MESSAGE = 'El parámetro desde tiene que ser un número entero.';
+
+/** Query de GET /api/album/:slug/fotos (el cursor es opaco: se manda tal cual lo devolvió el servidor). */
+export const listarFotosQuerySchema = z.object({
+    cursor: z.string({ message: CURSOR_MESSAGE }) /* se decodifica y valida; inválido => 400 path "cursor" */.optional(),
+    limite: z.coerce
+        .number({ message: LIMIT_MESSAGE })
+        .int({ message: LIMIT_MESSAGE })
+        .min(1, { message: LIMIT_MESSAGE })
+        .max(ALBUM_PAGE_MAX, { message: LIMIT_MESSAGE })
+        .default(ALBUM_PAGE_DEFAULT)
+});
+
+export const listarFotosDataSchema = z.object({
+    fotos: z.array(fotoSchema),
+    siguienteCursor: z.string().nullable(),
+    total: z.number().int().min(0),
+    ultimoCambio: z.number().int().min(0)
+});
+
+/** Query de GET /api/album/:slug/eventos (el `Last-Event-ID` va en el header). */
+export const albumStreamQuerySchema = z.object({
+    desde: z.coerce.number({ message: SINCE_MESSAGE }).int({ message: SINCE_MESSAGE }).min(0, { message: SINCE_MESSAGE }).optional()
+});
+
+export const detalleFotoDataSchema = z.object({
+    foto: fotoSchema,
+    evento: z.object({ slug: z.string(), name: z.string(), eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
+    anteriorId: z.uuid().nullable(),
+    siguienteId: z.uuid().nullable(),
+    esMia: z.boolean()
+});
+
+/** Payloads (`data:`) de los eventos SSE. */
+export const albumEventoFotoSchema = z.object({ foto: fotoSchema, total: z.number().int().min(0) });
+export const albumEventoIdSchema = z.object({ id: z.uuid(), total: z.number().int().min(0) });
+export const albumResetSchema = z.object({ ultimoCambio: z.number().int().min(0) });
+
+export const fotoQrQuerySchema = z.object({ formato: z.enum(['png', 'svg'], { message: 'El formato debe ser png o svg.' }).default('png') });
+```
+
+### `GET /api/album/:slug/fotos` (participante en la lista)
+
+Las fotos **visibles** del evento con cursor. Query: `cursor` (opaco; se omite en la primera página) y `limite` (1 a 60, por defecto 30).
+
+- `siguienteCursor` es `null` en la última página. Una página que justo agota las fotos también devuelve `null`.
+- **El cursor es estable:** las fotos nuevas que llegan arriba mientras se pagina **no** duplican ni corren las páginas siguientes (el cursor apunta a "las anteriores a esta foto", no a un número de página).
+- `total` es la cantidad de fotos visibles del evento (sin importar la página).
+- **`ultimoCambio`** es el `id` del último cambio del álbum de ese evento (si el evento no tiene cambios guardados, el del último cambio purgado del sistema, o `0` en uno nuevo: es un número opaco que sirve igual para abrir el stream). Se lee **antes** de leer las fotos: el cliente abre el stream con `desde=<ultimoCambio>` (o `Last-Event-ID`) y así no queda hueco entre la lista y el canal (a lo sumo recibe por SSE una foto que ya vio en la lista: se descarta por `id`). Es el de la **primera** página; las siguientes lo devuelven pero el cliente puede ignorarlo.
+
+`200` `Fotos del álbum` / `Fotos del evento, de la más reciente a la más vieja.`:
+
+```json
+{
+  "statusCode": 200,
+  "title": "Fotos del álbum",
+  "message": "Fotos del evento, de la más reciente a la más vieja.",
+  "success": true,
+  "data": {
+    "fotos": [
+      {
+        "id": "6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90",
+        "descripcion": "El brindis",
+        "ancho": 1920,
+        "alto": 1280,
+        "autor": { "nombre": "Ana Pérez" },
+        "createdAt": "2026-12-20T20:15:42.123Z",
+        "urls": {
+          "imagen": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/imagen",
+          "miniatura": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/miniatura"
+        }
+      }
+    ],
+    "siguienteCursor": "MjAyNi0xMi0yMCAyMDoxNTo0Mi4xMjM0NTYrMDB8NmYxZDNjNTItOGEwZS00YzU3LWIxZjQtMmQ5YTdlMWMzYjkw",
+    "total": 87,
+    "ultimoCambio": 412
+  }
+}
+```
+
+Álbum vacío: `{ "fotos": [], "siguienteCursor": null, "total": 0, "ultimoCambio": 0 }`.
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `cursor` que no emitió el servidor (`path: "cursor"`, `El cursor no es válido.`), `limite` fuera de 1 a 60 o que no es un entero (`path: "limite"`). | `[{ path, message }]` |
+
+### `GET /api/album/:slug/eventos` (SSE, participante en la lista)
+
+Stream `text/event-stream` con los cambios del álbum en vivo. Headers de la respuesta: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`. Los errores `401`/`404`/`403` (y el `400` de `desde`) llegan como **JSON normal** antes de abrir el stream.
+
+**Formato.** Cada evento es `event: <tipo>\nid: <n>\ndata: <json>\n\n`. Al abrir manda `retry: 3000` (el cliente espera 3 s antes de reconectar) y cada 15 s un comentario `: ping`. El `data` es **el payload tal cual** (JSON en una línea; **no** va envuelto en `ApiResponse`).
+
+**El `id:` es el id del registro de cambios del evento** (no un contador del stream): crece, pero no es consecutivo (los cambios de otros eventos usan ids intermedios). El cliente guarda el último `id` que recibió y lo manda como `Last-Event-ID` al reconectar.
+
+| `event:` | `data` | Cuándo |
+|---|---|---|
+| `foto-nueva` | `{ foto, total }` | Se subió una foto (solo la primera vez: el reintento idempotente de la subida **no** publica). |
+| `foto-actualizada` | `{ foto, total }` | El autor cambió la descripción. |
+| `foto-visible` | `{ foto, total }` | El Admin volvió a mostrar una foto oculta (fase 3). |
+| `foto-oculta` | `{ id, total }` | El Admin ocultó una foto (fase 3): sacarla de la grilla, del detalle y de la presentación. |
+| `foto-eliminada` | `{ id, total }` | El Admin eliminó una foto: igual que `foto-oculta`. |
+| `reset` | `{ ultimoCambio }` | El servidor no puede reenviar lo perdido: **volver a cargar el álbum desde cero** (ver abajo). Su `id:` es el `ultimoCambio`. |
+
+`total` es la cantidad de fotos visibles del evento **al momento de armar el evento** (en un reenvío, la de ese momento, no la de cuando ocurrió el cambio original). `foto` es el serializador de siempre, con `autor.nombre` (nunca la identidad). Un `foto-nueva` o `foto-actualizada` de una foto que ya está oculta o eliminada **no se reenvía** (los cambios posteriores la sacan igual).
+
+Ejemplo:
+
+```
+retry: 3000
+
+event: foto-nueva
+id: 413
+data: {"foto":{"id":"6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90","descripcion":null,"ancho":1920,"alto":1280,"autor":{"nombre":"Ana Pérez"},"createdAt":"2026-12-20T20:15:42.123Z","urls":{"imagen":"/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/imagen","miniatura":"/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/miniatura"}},"total":88}
+
+: ping
+
+event: foto-eliminada
+id: 415
+data: {"id":"6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90","total":87}
+
+event: reset
+id: 420
+data: {"ultimoCambio":420}
+```
+
+**Cómo se usa y se reconecta:**
+1. Cargar la primera página de `GET /api/album/:slug/fotos` y guardar `ultimoCambio`.
+2. Abrir el stream con `fetch` y el header `X-Device-Token`, **con `Last-Event-ID: <ultimoCambio>`** (o el query `?desde=<ultimoCambio>`; el header manda si vienen los dos). El servidor manda primero, en orden, los cambios con `id` mayor, y sigue con los nuevos, sin repetir ni perder ninguno (se suscribe antes de leer los pendientes).
+3. Cada evento que llega actualiza el `Last-Event-ID` guardado. Al cortarse la conexión, reconectar con ese valor (esperando los 3 s de `retry`).
+4. **Sin `Last-Event-ID` ni `desde`**, solo llegan los cambios nuevos (no hay reenvío).
+5. **`reset`** en lugar del reenvío cuando: el id es **más viejo** que lo que guarda el servidor (los cambios se conservan 48 horas y se purgan cada hora), es **mayor** que el último que existe, o hay **más de 500** cambios pendientes. El cliente descarta su estado, vuelve a cargar el álbum (paso 1) y reabre el stream. Un `Last-Event-ID` que no es un número se ignora (como si no viniera); un `desde` que no es un entero da `400`.
+6. Los `403`/`404`/`401` al reconectar (te quitaron de la lista, el evento se borró, se perdió el registro) llegan como JSON antes del stream: el frontend deja de reconectar y muestra el aviso que corresponde.
+
+Errores (JSON, antes del stream):
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `desde` que no es un entero mayor o igual a 0 (`path: "desde"`). | `[{ path, message }]` |
+
+### `GET /api/fotos/:fotoId` (participante en la lista del evento de la foto)
+
+El detalle. Hay que estar **en la lista del evento al que pertenece la foto**. `anteriorId` es la foto visible **más nueva** que esta y `siguienteId` la **más vieja** (el orden del álbum; saltan las ocultas): el frontend las usa para deslizar. `esMia` dice si la subió la persona del token (puede editar la descripción con el `PATCH` de la fase 1).
+
+`200` `Foto` / `Detalle de la foto.`:
+
+```json
+{
+  "statusCode": 200,
+  "title": "Foto",
+  "message": "Detalle de la foto.",
+  "success": true,
+  "data": {
+    "foto": {
+      "id": "6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90",
+      "descripcion": "El brindis",
+      "ancho": 1920,
+      "alto": 1280,
+      "autor": { "nombre": "Ana Pérez" },
+      "createdAt": "2026-12-20T20:15:42.123Z",
+      "urls": {
+        "imagen": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/imagen",
+        "miniatura": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/miniatura"
+      }
+    },
+    "evento": { "slug": "fiesta-de-fin-de-ano-2026", "name": "Fiesta de Fin de Año 2026", "eventDate": "2026-12-20" },
+    "anteriorId": "0c9e1a7e-52b4-4f0e-8d36-7a1b2c3d4e5f",
+    "siguienteId": null,
+    "esMia": false
+  }
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 401 | `Registro no encontrado` | `Registrate para continuar.` | Sin header, token inventado o persona borrada. | `null` |
+| 403 | `No estás en la lista` | `Tu identidad no está en la lista de este evento. Hablá con el organizador.` | La foto existe pero la persona no está en la lista de su evento. | `null` |
+| 404 | `Foto no disponible` | `Esta foto ya no está disponible.` | No existe (o el id no es UUID) o está oculta. Se comprueba antes que el `403`. | `null` |
+
+### Descarga y QR (públicos por id)
+
+- **`GET /api/fotos/:fotoId/imagen?descargar=1`:** igual que en la fase 1 pero con `Content-Disposition: attachment; filename="<slug>-<primeros 8 del id>.jpg"` (por ejemplo `fiesta-de-fin-de-ano-2026-6f1d3c52.jpg`). Sin `descargar=1` es la imagen de siempre (sin `Content-Disposition`).
+- **`GET /api/fotos/:fotoId/qr?formato=svg|png`** (por defecto `png`): el QR de `PUBLIC_BASE_URL/f/<fotoId>`, con las mismas opciones que el QR del evento (negro sobre blanco, margen 2, corrección M; PNG de 1024 px). `Content-Type: image/svg+xml` o `image/png`, `Content-Disposition: inline` (se muestra en la página), `Cache-Control: private, max-age=3600`. Una foto oculta o inexistente da el `404` de la fase 1 (`Foto no encontrada`, JSON); `formato` inválido da `400` (`path: "formato"`).
+
+### Datos de prueba y modo mocks
+
+- Un token de alguien **en la lista de un evento** (ver "Probar a mano" de la fase 1) y fotos subidas con `POST /api/album/<slug>/fotos`.
+- En mocks (MSW): devolver los ejemplos de arriba; para el stream, un handler que emita cada tipo de evento y un `reset`.
+
+### Probar a mano
+
+```bash
+curl -H 'X-Device-Token: <token>' "http://localhost:3000/api/album/<slug>/fotos?limite=30"
+curl -H 'X-Device-Token: <token>' "http://localhost:3000/api/album/<slug>/fotos?cursor=<siguienteCursor>"
+curl -N -H 'X-Device-Token: <token>' http://localhost:3000/api/album/<slug>/eventos
+curl -N -H 'X-Device-Token: <token>' -H 'Last-Event-ID: <ultimoCambio>' http://localhost:3000/api/album/<slug>/eventos
+curl -H 'X-Device-Token: <token>' http://localhost:3000/api/fotos/<fotoId>
+curl -OJ "http://localhost:3000/api/fotos/<fotoId>/imagen?descargar=1"
+curl -o qr.svg "http://localhost:3000/api/fotos/<fotoId>/qr?formato=svg"
+```

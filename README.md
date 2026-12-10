@@ -173,3 +173,14 @@ curl -i -H 'X-Device-Token: <token>' -F "foto=@./foto.jpg" -F "uploadId=$(uuidge
 ```
 
 Detalle en [`docs/api/contratos.md`](docs/api/contratos.md) ("Feature 3, fase 1: subida de fotos").
+
+### Álbum en tiempo real en local
+
+`GET /api/album/<slug>/fotos` pagina el álbum con cursor y `GET /api/album/<slug>/eventos` es un stream SSE (el token va en el header `X-Device-Token`, nunca en la URL). Cada cambio (foto nueva, actualizada, oculta, visible o eliminada) se guarda en `album_changes` por 48 horas para poder reconectar con `Last-Event-ID`:
+
+```bash
+curl -N -H 'X-Device-Token: <token>' http://localhost:3000/api/album/<slug>/eventos
+curl -N -H 'X-Device-Token: <token>' -H 'Last-Event-ID: <ultimoCambio>' http://localhost:3000/api/album/<slug>/eventos
+```
+
+Detalle en [`docs/api/contratos.md`](docs/api/contratos.md) ("Feature 3, fase 2: álbum en tiempo real").

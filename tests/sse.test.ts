@@ -55,6 +55,18 @@ describe('openSse', () => {
         ]);
     });
 
+    it('send acepta un id explícito y retryMs manda `retry:` al abrir', () => {
+        const res = fakeResponse();
+        const stream = openSse(res as unknown as Response, { retryMs: 3000 });
+        stream.send('a', { x: 1 }, 57);
+        stream.send('b', { y: 2 });
+        expect(res.written).toEqual([
+            'retry: 3000\n\n',
+            'event: a\nid: 57\ndata: {"x":1}\n\n',
+            'event: b\nid: 2\ndata: {"y":2}\n\n'
+        ]);
+    });
+
     it('manda `: ping` cada 15 s y deja de hacerlo cuando el cliente se desconecta', () => {
         vi.useFakeTimers();
         const res = fakeResponse();

@@ -7,6 +7,7 @@ import {
     EventGoneError,
     findContactByIdentidad,
     findEventForContact,
+    type EventForContact,
     findParticipant,
     listContactEvents,
     listParticipantNames,
@@ -225,9 +226,7 @@ export async function listEventosDeParticipante(contactId: string): Promise<Even
 /** El evento al que entra una persona y su lugar en la lista (lo usa Fotos para saber quién sube). */
 export type EventEntry = { eventId: string; participantId: string; evento: EventoParticipante };
 
-/** Resuelve la entrada: 404 si no existe el slug (cualquier formato), 403 si la persona no está en su lista. */
-export async function resolveEventEntry(contactId: string, slug: string): Promise<EventEntry> {
-    const row = await findEventForContact(slug, contactId);
+function entryFromRow(row: EventForContact | null): EventEntry {
     if (row === null) {
         throw notFound({ title: 'Evento no disponible', message: 'Este evento ya no está disponible.' });
     }
@@ -242,6 +241,21 @@ export async function resolveEventEntry(contactId: string, slug: string): Promis
         participantId: row.participantId,
         evento: toEventoParticipante({ ...row, ticketNumber: row.ticketNumber })
     };
+}
+
+/** Resuelve la entrada: 404 si no existe el slug (cualquier formato), 403 si la persona no está en su lista. */
+export async function resolveEventEntry(contactId: string, slug: string): Promise<EventEntry> {
+    return entryFromRow(await findEventForContact({ slug }, contactId));
+}
+
+/** Lo mismo que `resolveEventEntry`, pero por el id del evento (el evento de una foto). */
+export async function resolveEventEntryById(contactId: string, eventId: string): Promise<EventEntry> {
+    return entryFromRow(await findEventForContact({ id: eventId }, contactId));
+}
+
+/** El slug público de un evento (para nombrar archivos), o `null` si ya no existe. */
+export async function getEventSlug(eventId: string): Promise<string | null> {
+    return (await findEventById(eventId))?.slug ?? null;
 }
 
 /** Entrar a un evento: el evento con el boleto de la persona. */
