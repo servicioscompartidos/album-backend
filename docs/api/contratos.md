@@ -1714,7 +1714,7 @@ Errores propios: `400 Datos inválidos` con `path` `estado`, `pagina`, `porPagin
 
 | Status | `title` | `message` | Cuándo | `data` |
 |---|---|---|---|---|
-| 409 | `No se puede quitar de la lista` | `Ganó un premio en este evento.` | Una clave foránea lo impide (los ganadores de Rifas). | `null` |
+| 409 | `No se puede quitar de la lista` | `Tiene fotos o ganó un premio en este evento.` | Una clave foránea lo impide (tiene fotos en el álbum o ganó un premio en Rifas). | `null` |
 
 ### Importación masiva por evento
 
@@ -2026,4 +2026,205 @@ curl -i -c cookies.txt -H 'content-type: application/json' -d '{"username":"<ADM
 curl -b cookies.txt -H 'content-type: application/json' -d '{"name":"Ana Pérez","identidad":"0801199900001"}' http://localhost:3000/api/eventos/<eventoId>/participantes
 curl -H 'X-Device-Token: <token>' http://localhost:3000/api/participantes/me/eventos
 curl -H 'X-Device-Token: <token>' http://localhost:3000/api/participantes/me/eventos/<slug>
+```
+
+## Feature 3, fase 1: subida de fotos
+
+Pantallas: **`/evento/<slug>/subir`** (el participante elige fotos y se suben en segundo plano) y el borrado del Admin (la pantalla de moderación llega en la fase 3). Módulo: **`photos`** (`src/modules/photos`; solo importa de `core`).
+
+### Reglas generales
+
+- **Quién sube:** cualquier persona **de la lista del evento** (presente o no), en cualquier momento mientras el evento exista. Autenticación: header `X-Device-Token` (`requireParticipant`). Las rutas de `/api/album/:slug/...` comparten estos errores (se omiten de las tablas):
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 401 | `Registro no encontrado` | `Registrate para continuar.` | Sin header, token inventado o persona borrada. | `null` |
+| 404 | `Evento no disponible` | `Este evento ya no está disponible.` | No hay evento con ese slug (también con formato inválido). | `null` |
+| 403 | `No estás en la lista` | `Tu identidad no está en la lista de este evento. Hablá con el organizador.` | El evento existe pero la persona no está en su lista. | `null` |
+
+  El orden es `401` → `429` (solo la subida) → `404` → `403` → el resto (archivo y campos). Se resuelve la lista **antes** de leer el archivo.
+- **Una foto por request.** Cada archivo se sube con su propio `POST` y su propio `uploadId`.
+- **Procesamiento del servidor (siempre vuelve a codificar):** se aplica la orientación EXIF; el lado mayor queda en **2560 px como máximo** (sin agrandar); sale **JPEG calidad 85 sin metadatos** (nada de GPS, ni EXIF, ni perfil); si el original tiene transparencia (PNG/WebP), el fondo es **blanco**. La miniatura es JPEG calidad 75 con el lado mayor de **640 px**. `ancho` y `alto` son los de la imagen ya procesada (y girada). Una imagen de más de 60 megapíxeles se rechaza con `415`.
+- **El formato se detecta por el contenido**, no por la extensión ni por el `Content-Type` del archivo. Solo JPEG, PNG y WebP. Los GIF, HEIC, videos, PDF o un `.txt` renombrado a `.jpg` dan `415`.
+- **Idempotencia:** `uploadId` (UUID) es **único en todo el sistema**.
+  - Mismo `uploadId` de **la misma persona y el mismo evento**: `200` con la foto ya guardada (mismo `data` que el `201`), sin procesar ni guardar otra. El frontend reintenta con el mismo `uploadId` hasta tener respuesta.
+  - Dos requests simultáneos con el mismo `uploadId`: una sola foto; el que pierde devuelve la existente (`200`).
+  - `uploadId` que ya usó **otra persona u otro evento**: `409`.
+- **Rate limit:** 60 subidas por minuto **por teléfono** (por el token, no por la IP: en un evento todos comparten el wifi). Cuentan todos los intentos. `429`.
+- **Las imágenes no son JSON** (única excepción de la API, junto con el QR): `GET /api/fotos/:fotoId/imagen` y `.../miniatura` devuelven `image/jpeg`. Sus errores sí son `ApiError`.
+- Las respuestas nunca llevan la identidad de nadie: el autor es solo `autor.nombre`.
+
+### Esquemas
+
+Copiados textual de `src/modules/photos/validators.ts`.
+
+```ts
+export const MAX_MB_PER_PHOTO = 15;
+export const PHOTO_FORMATS = ['image/jpeg', 'image/png', 'image/webp'] as const;
+
+export const UPLOAD_ID_MESSAGE = 'El ID de subida no es válido.';
+export const DESCRIPTION_MESSAGE = 'La descripción admite hasta 300 caracteres.';
+export const PHOTO_FILE_MESSAGE = 'Elegí una foto para subir.';
+
+/** Descripción: sin espacios en los extremos, hasta 300 caracteres; vacía se guarda `null`. */
+export const descripcionSchema = z
+    .string({ message: DESCRIPTION_MESSAGE })
+    .trim()
+    .max(300, { message: DESCRIPTION_MESSAGE })
+    .transform((value) => (value === '' ? null : value));
+
+export const fotoSchema = z.object({
+    id: z.uuid(),
+    descripcion: z.string().nullable(),
+    ancho: z.number().int(),
+    alto: z.number().int(),
+    autor: z.object({ nombre: z.string() }),
+    createdAt: z.iso.datetime(),
+    urls: z.object({ imagen: z.string(), miniatura: z.string() })
+});
+export const fotoDataSchema = z.object({ foto: fotoSchema });
+
+export const albumConfigDataSchema = z.object({
+    maxFotosPorSubida: z.number().int().min(1),
+    maxMbPorFoto: z.number().int().min(1),
+    formatos: z.array(z.string())
+});
+
+/** Campos de texto del multipart de POST /api/album/:slug/fotos (el archivo `foto` se valida aparte). */
+export const subirFotoBodySchema = z.object({
+    uploadId: z.uuid({ message: UPLOAD_ID_MESSAGE }),
+    descripcion: descripcionSchema.optional()
+});
+
+/** Body de PATCH /api/album/:slug/fotos/:fotoId */
+export const editarFotoBodySchema = z.object(
+    { descripcion: descripcionSchema.nullable() },
+    { message: DESCRIPTION_MESSAGE }
+);
+```
+
+`urls` son **rutas relativas** (`/api/fotos/<id>/imagen`, `/api/fotos/<id>/miniatura`): sirven tal cual en un `<img src>` (el navegador habla con el nginx del frontend, mismo origen).
+
+### `GET /api/album/config` (público)
+
+`200` `Configuración del álbum` / `Límites de la subida de fotos.` (el frontend lo usa para el contador y los avisos; `maxFotosPorSubida` sale de `MAX_PHOTOS_PER_UPLOAD`):
+
+```json
+{
+  "statusCode": 200,
+  "title": "Configuración del álbum",
+  "message": "Límites de la subida de fotos.",
+  "success": true,
+  "data": {
+    "maxFotosPorSubida": 4,
+    "maxMbPorFoto": 15,
+    "formatos": ["image/jpeg", "image/png", "image/webp"]
+  }
+}
+```
+
+### `POST /api/album/:slug/fotos` (participante en la lista)
+
+`multipart/form-data` (no JSON; **no** pongas el `Content-Type` a mano: el navegador agrega el `boundary`):
+
+| Campo | Tipo | Obligatorio | Notas |
+|---|---|---|---|
+| `foto` | archivo | sí | JPEG, PNG o WebP, hasta **15 MB**. Un solo archivo. |
+| `uploadId` | texto (UUID) | sí | Lo genera el frontend por archivo (`crypto.randomUUID()`) y lo reusa en cada reintento. |
+| `descripcion` | texto | no | Hasta 300 caracteres tras el `trim`; vacío = sin descripción. |
+
+`201` `Foto compartida` / `Tu foto ya está en el álbum.` (el reintento de un `uploadId` ya guardado: `200`, mismo `data`):
+
+```json
+{
+  "statusCode": 201,
+  "title": "Foto compartida",
+  "message": "Tu foto ya está en el álbum.",
+  "success": true,
+  "data": {
+    "foto": {
+      "id": "6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90",
+      "descripcion": "El brindis",
+      "ancho": 1920,
+      "alto": 1280,
+      "autor": { "nombre": "Ana Pérez" },
+      "createdAt": "2026-12-20T20:15:42.123Z",
+      "urls": {
+        "imagen": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/imagen",
+        "miniatura": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/miniatura"
+      }
+    }
+  }
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Falta el archivo (`path: "foto"`, `Elegí una foto para subir.`; también si el archivo viene en otro campo), `uploadId` ausente o que no es UUID (`path: "uploadId"`), `descripcion` de más de 300 (`path: "descripcion"`). | `[{ path: "foto" \| "uploadId" \| "descripcion", message }]` |
+| 409 | `ID de subida repetido` | `Generá un ID nuevo para esta foto.` | El `uploadId` ya lo usó otra persona u otro evento. | `null` |
+| 413 | `Foto muy pesada` | `La foto supera los 15 MB.` | El archivo pesa más de 15 MB. | `null` |
+| 415 | `Formato no soportado` | `Solo se pueden subir fotos JPEG, PNG o WebP.` | El contenido no es JPEG, PNG ni WebP, no se puede leer, o es de más de 60 megapíxeles. | `null` |
+| 429 | `Demasiadas fotos` | `Esperá un minuto y volvé a probar.` | Más de 60 subidas en un minuto desde el mismo teléfono. | `null` |
+
+```json
+{ "message": "Solo se pueden subir fotos JPEG, PNG o WebP.", "data": null, "title": "Formato no soportado", "success": false, "statusCode": 415 }
+```
+
+```json
+{
+  "message": "Revisa los campos marcados.",
+  "data": [{ "path": "foto", "message": "Elegí una foto para subir." }],
+  "title": "Datos inválidos",
+  "success": false,
+  "statusCode": 400
+}
+```
+
+### `PATCH /api/album/:slug/fotos/:fotoId` (participante en la lista, solo el autor)
+
+Body JSON `{ "descripcion": "texto" | "" | null }` (la clave es obligatoria; `""` y `null` quitan la descripción). `fotoId` que no es UUID es un `404`.
+
+`200` `Descripción guardada` / `Guardamos la descripción de tu foto.`, `data: { foto }` (la misma forma de arriba).
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `descripcion` ausente, que no es texto ni `null`, o de más de 300 (`path: "descripcion"`). | `[{ path, message }]` |
+| 403 | `No es tu foto` | `Solo quien subió la foto puede cambiar la descripción.` | La foto es de otro participante del evento. | `null` |
+| 404 | `Foto no encontrada` | `Puede que la hayan eliminado.` | No hay foto con ese id **en ese evento** (incluye la de otro evento y la oculta por el Admin). | `null` |
+
+### `GET /api/fotos/:fotoId/imagen` y `GET /api/fotos/:fotoId/miniatura` (públicos por id)
+
+Sin autenticación: un `<img>` no manda el `X-Device-Token`, y el id es un UUID imposible de adivinar. `200` con el binario `image/jpeg` y los headers `Cache-Control: private, max-age=3600` y `X-Content-Type-Options: nosniff`. La imagen tiene el lado mayor ≤ 2560 px; la miniatura ≤ 640 px.
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 404 | `Foto no encontrada` | `Puede que la hayan eliminado.` | No existe (o el id no es UUID), está oculta por el Admin o falta el archivo. **JSON** (`ApiError`), no imagen. | `null` |
+
+### `DELETE /api/fotos/:fotoId` (Admin)
+
+Cookie del Admin (`requireAdmin`). Borra la fila y los dos archivos (si un archivo ya no está, no es error). `200` `Foto eliminada` / `La foto se eliminó del álbum.`, `data: null`.
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `fotoId` que no es UUID (`path: "fotoId"`). | `[{ path, message }]` |
+| 401 | `Sesión expirada` | `Tu sesión terminó. Iniciá sesión nuevamente.` | Sin cookie de Admin válida. | `null` |
+| 404 | `Foto no encontrada` | `Puede que la hayan eliminado.` | No existe. | `null` |
+
+### Cambios en rutas existentes
+
+- `DELETE /api/eventos/:eventoId/participantes/:participanteId`: el `409` pasa a `No se puede quitar de la lista` / `Tiene fotos o ganó un premio en este evento.` (ya actualizado arriba, en la fase 2 de la feature 2).
+- `DELETE /api/eventos/:id` con fotos: sigue siendo el `409` de siempre (las fotos impiden borrar el evento).
+
+### Probar a mano
+
+Hace falta un token de alguien **en la lista de un evento**: registrar a la persona (`POST /api/participantes/registro`, `data.token`) y, con la cookie del Admin (`ADMIN_INITIAL_*` del `.env`), agregarla a la lista (`POST /api/eventos/<eventoId>/participantes`).
+
+```bash
+curl -s http://localhost:3000/api/album/config
+curl -i -H 'X-Device-Token: <token>' -F "foto=@./foto.jpg" -F "uploadId=$(uuidgen)" -F "descripcion=El brindis" http://localhost:3000/api/album/<slug>/fotos
+# Reintento con el mismo uploadId: 200 y la misma foto
+curl -i -X PATCH -H 'X-Device-Token: <token>' -H 'content-type: application/json' -d '{"descripcion":"Nueva"}' http://localhost:3000/api/album/<slug>/fotos/<fotoId>
+curl -o miniatura.jpg http://localhost:3000/api/fotos/<fotoId>/miniatura
+curl -o imagen.jpg http://localhost:3000/api/fotos/<fotoId>/imagen
+curl -i -b cookies.txt -X DELETE http://localhost:3000/api/fotos/<fotoId>
 ```

@@ -683,7 +683,7 @@ describe('DELETE participante', () => {
         expect(res.status).toBe(409);
         expect(bodyOf(res)).toMatchObject({
             title: 'No se puede quitar de la lista',
-            message: 'Ganó un premio en este evento.'
+            message: 'Tiene fotos o ganó un premio en este evento.'
         });
         expect((await list(app, e)).participantes).toHaveLength(1);
     });

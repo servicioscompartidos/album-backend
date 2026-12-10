@@ -9,6 +9,7 @@ import {
     findEventForContact,
     findParticipant,
     listContactEvents,
+    listParticipantNames,
     listParticipants,
     removeParticipant,
     setAttendance,
@@ -18,7 +19,7 @@ import {
     type ParticipantEventRow,
     type ParticipantWithContact
 } from './event-participant-repository.js';
-import { pgErrorCode, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from './pg-errors.js';
+import { pgErrorCode, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from '../../shared/db/pg-errors.js';
 import type {
     AgregarParticipanteBody,
     AsistenciaBody,
@@ -194,11 +195,11 @@ export async function quitarParticipante(eventId: string, participantId: string)
             throw participantNotFound();
         }
     } catch (error) {
-        // Una clave foránea que referencia al participante (los ganadores de Rifas): no se puede quitar.
+        // Una clave foránea que referencia al participante (sus fotos o los ganadores de Rifas): no se puede quitar.
         if (pgErrorCode(error) === PG_FOREIGN_KEY_VIOLATION) {
             throw conflict({
                 title: 'No se puede quitar de la lista',
-                message: 'Ganó un premio en este evento.'
+                message: 'Tiene fotos o ganó un premio en este evento.'
             });
         }
         throw error;
@@ -221,17 +222,38 @@ export async function listEventosDeParticipante(contactId: string): Promise<Even
     return (await listContactEvents(contactId)).map(toEventoParticipante);
 }
 
-/** Entrar a un evento: 404 si no existe el slug (cualquier formato), 403 si la persona no está en su lista. */
-export async function entrarAEvento(contactId: string, slug: string): Promise<EventoParticipante> {
+/** El evento al que entra una persona y su lugar en la lista (lo usa Fotos para saber quién sube). */
+export type EventEntry = { eventId: string; participantId: string; evento: EventoParticipante };
+
+/** Resuelve la entrada: 404 si no existe el slug (cualquier formato), 403 si la persona no está en su lista. */
+export async function resolveEventEntry(contactId: string, slug: string): Promise<EventEntry> {
     const row = await findEventForContact(slug, contactId);
     if (row === null) {
         throw notFound({ title: 'Evento no disponible', message: 'Este evento ya no está disponible.' });
     }
-    if (row.ticketNumber === null) {
+    if (row.ticketNumber === null || row.participantId === null) {
         throw forbidden({
             title: 'No estás en la lista',
             message: 'Tu identidad no está en la lista de este evento. Hablá con el organizador.'
         });
     }
-    return toEventoParticipante({ ...row, ticketNumber: row.ticketNumber });
+    return {
+        eventId: row.eventId,
+        participantId: row.participantId,
+        evento: toEventoParticipante({ ...row, ticketNumber: row.ticketNumber })
+    };
+}
+
+/** Entrar a un evento: el evento con el boleto de la persona. */
+export async function entrarAEvento(contactId: string, slug: string): Promise<EventoParticipante> {
+    return (await resolveEventEntry(contactId, slug)).evento;
+}
+
+/**
+ * Autores de las fotos: `participanteId → { nombre }` (solo el nombre, nunca la identidad).
+ * Una sola consulta para todos los ids (la página del álbum la usa con los de toda la página).
+ */
+export async function getParticipantAuthors(participantIds: string[]): Promise<Map<string, { nombre: string }>> {
+    const names = await listParticipantNames([...new Set(participantIds)]);
+    return new Map([...names].map(([id, nombre]) => [id, { nombre }]));
 }

@@ -28,16 +28,17 @@ Cambio de modelo (2026-12-09): el centro es el evento y su lista de participante
 | 2. Participantes del evento | `/admin/participantes` por evento: selector de evento, resumen "X de Y llegaron", alta (modal) e importación por SSE por evento, pasar lista (Marcar presente / Deshacer), excluir del sorteo con motivo, editar a la persona y quitar de la lista. Boleto consecutivo por evento que no se reutiliza. Tabla `event_participants` (migración `0005`); las personas pierden el estado global y se retira `/api/contactos`. En Eventos, "Ver participantes". Incluye el pulido de Eventos y Participantes (skill unslop) y los toasts abajo a la derecha. | `feature-2-fase-2-participantes*.md` | ✅ 2026-12-09 |
 | 3. Entrada por QR | `/evento/$slug`: sin registro, el formulario y de vuelta. **La lista del evento decide quién entra** (fuera de la lista, un aviso con "Cambiar de persona"); entrar no marca presente (eso lo hace solo el Admin, para el sorteo). Cabecera del evento con el chip `Boleto #012` y página del boleto. Listado de `/` con los eventos de la persona. Textos de la API: "dirección" → "enlace". | `feature-2-fase-3-entrada-qr*.md` | 🔨 en `dev` 2026-12-10 |
 
-## Feature 3: Fotos 💡
+## Feature 3: Fotos 🔨
 
-Depende de la feature 2 (eventos y participantes). Antes de la fase de subida hay que definir el acceso y HTTPS (ver "Decisiones pendientes").
+Depende de la feature 2 (la lista del evento decide quién ve y sube). Decisiones (2026-12-10): se entra también con datos móviles (dominio y HTTPS de TI), el navegador achica las fotos y el servidor genera miniaturas, solo fotos, el autor se ve en el detalle, tiempo real por SSE y la presentación la abren el Admin y los participantes. Ver "Decisiones pendientes" en `docs/project-context.md`.
 
-| Fase | Qué incluye | Estado |
-|---|---|---|
-| 1. Subida de fotos | `/evento/$slug/subir`: subida en segundo plano con reintentos, subidas idempotentes (ID por archivo), límites de tamaño y formato, descripción opcional. | 💡 |
-| 2. Álbum en tiempo real | `/evento/$slug/album` con infinite scroll (cursor), canal de tiempo real (SSE), píldora de fotos nuevas, reconexión. Detalle `/f/$photoId` con su QR y descarga de a una. | 💡 |
-| 3. Moderación y ZIP | `/admin/eventos/$id/fotos`: ocultar, volver a mostrar y eliminar fotos (se reflejan al instante en todos los teléfonos). Descarga del álbum en ZIP. | 💡 |
-| 4. Presentación | `/evento/$slug/presentacion`: slideshow de las fotos visibles, que se actualiza en vivo. | 💡 |
+| Fase | Qué incluye | Specs | Estado |
+|---|---|---|---|
+| 1. Subida de fotos | `/evento/$slug/subir`: el navegador achica cada foto y la sube en su propio request, con progreso, reintentos solos y un ID por archivo (sin duplicados). El servidor la vuelve a codificar sin metadatos y genera la miniatura. Descripción opcional (la edita quien subió la foto), hasta `MAX_PHOTOS_PER_UPLOAD` por vez, la cola sigue al navegar. Tabla `photos`. | `feature-3-fase-1-subida*.md` | 🔨 en `dev` 2026-12-10 |
+| 2. Álbum en tiempo real | `/evento/$slug/album` con infinite scroll (cursor), SSE con "En vivo", píldora de fotos nuevas y reconexión con `Last-Event-ID`. Detalle `/f/$photoId` con "Subida por …", su QR y la descarga. Prueba de 50 fotos. | — | ⏳ |
+| 3. Moderación y ZIP | `/admin/eventos/$id/fotos`: ocultar, volver a mostrar y eliminar fotos (se reflejan al instante en todos los teléfonos). Descarga del álbum en ZIP. | — | ⏳ |
+| 4. Presentación | Slideshow de las fotos visibles que se actualiza en vivo. La abre el Admin desde el panel (sin registrar la computadora) y los participantes desde el álbum. | — | ⏳ |
+| 5. Publicación con HTTPS | La app detrás del proxy de TI: `X-Forwarded-Proto`, cookies `Secure`, `PUBLIC_BASE_URL` con el dominio, SSE sin cortes ni buffer a través de nginx y del proxy. Se puede adelantar cuando TI tenga el dominio. | — | ⏳ |
 
 ## Feature 4: Rifas por evento 💡
 
@@ -53,9 +54,9 @@ Depende de la feature 2 (eventos y participantes), no de Fotos.
 ## Pendientes sueltos
 
 - **GitHub (lo hace el usuario):** activar la protección de la rama `main`; borrar los secretos viejos `HEALTH_URL` (en los dos repos) y `WEBHOOK_URL_FRONTEND`, y el environment `prod` del frontend.
-- **Prueba de 50 fotos con infinite scroll:** va con la fase 2 de Fotos (feature 3).
 - **Avisos del CI (no frenan nada):** acciones de GitHub que todavía usan Node 20 y `FROM --platform` fijo en el `Dockerfile` del backend.
-- **Decisiones pendientes:** las de `docs/project-context.md`, sobre todo acceso y HTTPS (antes de la subida de fotos) y la tecnología del tiempo real.
+- **Decisiones pendientes:** las de `docs/project-context.md` (nombre distinto para una identidad existente y las de Rifas).
+- **TI:** dominio y proxy con certificado para publicar el sitio en internet (lo necesita la feature 3, fase 5).
 - **Toasts en el celular del Admin:** en 390 px los toasts apilados tapan los controles de la lista (el switch de exclusión) al pasar lista. El e2e de Participantes los vuelve transparentes a los clics; falta resolverlo en la pantalla (menos toasts o más arriba en móvil).
 - **Cierre de la feature 2:** documentarla en `docs/features/eventos-participantes.md` y agregarla a "Features implementadas" del contexto.
 - **Detalles de Participantes (chicos):** el nombre y la fecha del evento se repiten en el selector y en el eyebrow; "Anterior" y "Siguiente" se ven con una sola página.

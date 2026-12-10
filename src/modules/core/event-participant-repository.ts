@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '../../db/client.js';
 import { contacts, eventParticipants, events, type Contact, type EventParticipantRow } from './schema.js';
-import { escapeLike, pgErrorCode, PG_UNIQUE_VIOLATION } from './pg-errors.js';
+import { escapeLike, pgErrorCode, PG_UNIQUE_VIOLATION } from '../../shared/db/pg-errors.js';
 
 export type ParticipantWithContact = { participant: EventParticipantRow; contact: Contact };
 
@@ -361,16 +361,25 @@ export async function listContactEvents(contactId: string): Promise<ParticipantE
         .orderBy(desc(events.eventDate), desc(events.createdAt));
 }
 
+export type EventForContact = {
+    eventId: string;
+    participantId: string | null;
+    slug: string;
+    name: string;
+    description: string | null;
+    eventDate: string;
+    ticketNumber: number | null;
+};
+
 /**
- * El evento por slug con el boleto de la persona (una sola consulta con `LEFT JOIN`).
- * `null` si no hay evento con ese slug; `ticketNumber` es `null` si la persona no está en su lista.
+ * El evento por slug con el participante de la persona (una sola consulta con `LEFT JOIN`).
+ * `null` si no hay evento con ese slug; `participantId` y `ticketNumber` son `null` si la persona no está en su lista.
  */
-export async function findEventForContact(
-    slug: string,
-    contactId: string
-): Promise<(Omit<ParticipantEventRow, 'ticketNumber'> & { ticketNumber: number | null }) | null> {
+export async function findEventForContact(slug: string, contactId: string): Promise<EventForContact | null> {
     const [row] = await db
         .select({
+            eventId: events.id,
+            participantId: eventParticipants.id,
             slug: events.slug,
             name: events.name,
             description: events.description,
@@ -385,4 +394,15 @@ export async function findEventForContact(
         .where(eq(events.slug, slug))
         .limit(1);
     return row ?? null;
+}
+
+/** El nombre de cada participante del evento, en una sola consulta (`participanteId → nombre`). */
+export async function listParticipantNames(participantIds: string[]): Promise<Map<string, string>> {
+    if (participantIds.length === 0) return new Map();
+    const rows = await db
+        .select({ id: eventParticipants.id, name: contacts.name })
+        .from(eventParticipants)
+        .innerJoin(contacts, eq(contacts.id, eventParticipants.contactId))
+        .where(inArray(eventParticipants.id, participantIds));
+    return new Map(rows.map((row) => [row.id, row.name]));
 }

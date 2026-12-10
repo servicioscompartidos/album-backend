@@ -45,9 +45,9 @@ La documentación vive solo en `album-backend/docs/`, incluido el registro de co
 | Pruebas | `vitest` y `supertest`, contra una base PostgreSQL de prueba. |
 | Almacenamiento de imágenes | Disco local del servidor (carpeta configurable por variable de entorno) |
 | Autenticación | Admin: login con usuario y contraseña. Participantes de eventos: registro sin contraseña y token de sesión del dispositivo. |
-| Tiempo real | Canal en Core por **SSE** (helper en `src/shared/http/sse.ts`, lo estrenó la importación de la feature 1, fase 5). Lo usa la importación y lo van a usar el álbum (fotos nuevas, ocultas y borradas) y, si hace falta, la pantalla de sorteo. Falta confirmar que el álbum no necesite WebSocket (ver "Decisiones pendientes"). |
+| Tiempo real | Canal en Core por **SSE** (helper en `src/shared/http/sse.ts`, lo estrenó la importación de la feature 1, fase 5). Lo usa la importación y lo van a usar el álbum (fotos nuevas, ocultas y borradas) y, si hace falta, la pantalla de sorteo. Decidido: SSE también para el álbum (sin WebSocket). |
 
-Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a disco), `qrcode` para los QR, `archiver` para el ZIP (en streaming), `argon2` para el hash de contraseñas, sesión del Admin en una cookie `httpOnly` de **12 horas** (`Secure` solo cuando el sitio tenga HTTPS: hoy producción es HTTP y el navegador no guardaría la cookie). **La sesión vive solo en la cookie, firmada con `SESSION_SECRET`** (sin tabla de sesiones): vale hasta que vence; "Cerrar sesión" la borra del navegador, pero una cookie ya emitida no se puede revocar desde el servidor (para invalidarlas todas, se cambia `SESSION_SECRET`) y logs con `pino`.
+Por defecto, salvo que una feature diga otra cosa: `multer` para la subida, `sharp` para volver a codificar las fotos y generar las miniaturas, `qrcode` para los QR, `archiver` para el ZIP (en streaming), `argon2` para el hash de contraseñas, sesión del Admin en una cookie `httpOnly` de **12 horas** (`Secure` solo cuando el sitio tenga HTTPS: hoy producción es HTTP y el navegador no guardaría la cookie). **La sesión vive solo en la cookie, firmada con `SESSION_SECRET`** (sin tabla de sesiones): vale hasta que vence; "Cerrar sesión" la borra del navegador, pero una cookie ya emitida no se puede revocar desde el servidor (para invalidarlas todas, se cambia `SESSION_SECRET`) y logs con `pino`.
 
 ### Frontend (proyecto aparte, como referencia)
 - **Vite + React + TypeScript** (`strict`), SPA. En desarrollo, Vite hace de proxy de `/api` hacia el backend (`http://localhost:3000`), así el navegador ve un solo origen y la cookie de sesión funciona igual que en los ambientes desplegados.
@@ -148,7 +148,7 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 - **Sesión de dispositivo:** un token que se genera al registrarse en `/` y se guarda en el navegador. Es **del contacto, no de un evento**: con el mismo token entra a todos los eventos. Si el participante vuelve a escanear un QR, entra directo (si está en la lista de ese evento). Si el token se pierde, se vuelve a registrar en `/` con la misma identidad y recupera su contacto y sus boletos. **Sin registro en ese teléfono no se puede ver nada:** el listado de álbumes, y en los eventos el álbum, el boleto, la subida, la presentación y la foto de un QR, redirigen al registro (`/?redirect=...`) y, al registrarse, vuelven a la página que se quería abrir.
 
 ### Fotos
-- **Foto:** pertenece a un evento y al participante del evento que la subió. Tiene su propia URL pública y su propio QR. Guarda el archivo en disco y en la BD su ruta, el nombre del archivo, una **descripción opcional**, la fecha de creación y `hidden_at` (si está oculta).
+- **Foto:** pertenece a un evento y al participante del evento que la subió. Tiene su propia URL pública y su propio QR. Guarda en disco la imagen (ya achicada) y su **miniatura**, y en la BD sus rutas, el ancho y el alto, el **ID de subida** que manda el teléfono (para que un reintento no la duplique), una **descripción opcional** (la puede editar quien la subió), la fecha de creación y `hidden_at` (si está oculta). **Quien la subió se muestra en el detalle de la foto** ("Subida por Ana Pérez"), no en la grilla. Solo fotos: no hay videos.
 
 ### Rifas
 - **Rifa:** pertenece a **un evento**. Nombre, descripción opcional, fecha y estado (`borrador`, `abierta` o `cerrada`). Un evento puede tener varias rifas.
@@ -181,14 +181,17 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
    - **Reconexión:** si se corta la conexión, el indicador cambia a "Reconectando…". Al volver, el cliente pide al servidor lo que cambió desde el último evento que recibió (con `Last-Event-ID` en SSE) y no se pierde ninguna foto.
    - El cursor de la paginación (scroll hacia abajo) y los eventos en tiempo real (fotos arriba) no se pisan: una foto nueva nunca se duplica ni cambia lo que ya se cargó hacia abajo.
 8. **Subida de fotos (en segundo plano):**
+   - Puede subir fotos **cualquier persona de la lista del evento** (presente o no), en cualquier momento mientras el evento exista.
    - Se pueden elegir varias fotos a la vez, hasta el máximo que define `.env` (`MAX_PHOTOS_PER_UPLOAD`, valor inicial: 4).
+   - **El navegador achica cada foto antes de subirla** (lado mayor de 2560 px, JPEG): sube rápido con datos móviles. El servidor la vuelve a codificar sin metadatos (sin la ubicación GPS) y genera la **miniatura** para la grilla. La descarga es esa imagen, no el original del teléfono.
+   - **Solo fotos:** JPEG, PNG y WebP (las HEIC del iPhone llegan convertidas por el teléfono o por el navegador). Los videos y otros archivos se rechazan con un aviso claro.
    - **Cada foto se sube en su propio request**, con progreso individual. Si falla por la red, el frontend reintenta solo. El participante puede seguir navegando mientras tanto.
    - El endpoint tiene que aguantar reintentos sin duplicar fotos.
    - La descripción es opcional y no bloquea la subida.
    - Al terminar se muestra el aviso "3 fotos compartidas".
 9. **Moderación (Admin):** oculta, vuelve a mostrar y elimina fotos.
 10. **Descarga:** participantes y visitantes descargan de a una foto. El Admin descarga todas las fotos visibles del álbum en un ZIP.
-11. **Presentación:** la API entrega las fotos visibles, ordenadas, para el slideshow.
+11. **Presentación:** la API entrega las fotos visibles, ordenadas, para el slideshow. La abren **el Admin** (desde el panel, con su sesión: la computadora que proyecta no necesita estar registrada) **y los participantes de la lista** (desde el álbum).
 
 ### Rifas
 12. **Crear la rifa (Admin):** dentro de un evento: nombre, fecha e **inventario de premios** (nombre, foto, cantidad), reordenable.
@@ -226,11 +229,14 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 5. (Rifas) El Admin sortea un bloque de 10 premios con una sola tecla, y la animación completa dura menos de 15 segundos.
 
 ## Decisiones pendientes (a definir en cada feature)
+_Decididas para la feature 3 (2026-12-10):_
+- **Acceso y HTTPS:** los asistentes entran **también con datos móviles**. El sitio se publica en internet con dominio y HTTPS: **TI pone el dominio y el proxy con certificado**, que reenvía al puerto del frontend. La app se adapta en la feature 3, fase 5 (`X-Forwarded-Proto`, cookies `Secure`, `PUBLIC_BASE_URL`, SSE a través de los proxies).
+- **Tiempo real:** **SSE** (los clientes solo reciben; las acciones van por REST; reconexión con `Last-Event-ID`). nginx y el proxy de TI no tienen que cortar ni bufferizar las conexiones largas.
+- **Subidas idempotentes:** el frontend manda un ID por archivo (UUID); un reintento con el mismo ID devuelve la foto ya guardada.
+- **Límites de subida:** solo fotos (JPEG, PNG, WebP), 15 MB por archivo como tope del servidor (el navegador ya las achica), hasta `MAX_PHOTOS_PER_UPLOAD` por vez.
+
+_Siguen pendientes:_
 - **Nombre distinto para una identidad existente:** ¿se conserva el nombre guardado o se actualiza con el último?
-- **Subidas idempotentes:** que el frontend mande un ID por archivo (UUID) para que un reintento no duplique la foto.
-- **Tecnología del tiempo real:** SSE o WebSocket. Los clientes solo reciben eventos y las acciones van por REST, así que SSE alcanzaría (además trae reconexión y `Last-Event-ID` de serie). Hay que confirmar que el servidor o el proxy (Nginx/IIS) no corten las conexiones largas.
-- **Límites de subida:** tamaño máximo por archivo y formatos permitidos.
-- **Acceso y HTTPS en los ambientes:** ¿los celulares de los asistentes entran solo desde la red interna (wifi de la empresa) o también desde datos móviles? ¿Qué dominio y quién termina el TLS? Sin HTTPS, el navegador no habilita APIs que el frontend va a querer usar (por ejemplo `crypto.randomUUID` para las subidas idempotentes), y la cámara y el registro guardado en el teléfono funcionan peor. Hay que definirlo antes de la feature de subida de fotos.
 - **Rifas:**
   - **Asignación del premio dentro del bloque:** ¿el primer número que sale gana el primer premio del bloque (en el orden del bloque), o los premios se reparten al azar entre los N ganadores? El mockup usa el orden del bloque.
   - ¿Hace falta registrar "no se presentó" y volver a sortear ese lugar?

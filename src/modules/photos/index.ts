@@ -1,4 +1,5 @@
-import { Router } from 'express';
-
-/** Router del módulo. Todavía vacío: se llena en las features de photos. */
-export const photosRouter = Router();
+/**
+ * Módulo Fotos: subida, miniaturas y borrado de fotos (y en las fases siguientes: álbum, moderación, presentación).
+ * Solo importa de Core, y solo a través de `core/index.ts`.
+ */
+export { createPhotosRouter } from './routes.js';

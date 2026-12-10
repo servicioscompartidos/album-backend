@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import { env } from './config/env.js';
 import { createCoreRouter, type ImportManagerOptions } from './modules/core/index.js';
 import { isImportRequest } from './modules/core/event-participant-routes.js';
-import { photosRouter } from './modules/photos/index.js';
+import { createPhotosRouter } from './modules/photos/index.js';
 import { rafflesRouter } from './modules/raffles/index.js';
 import { errorHandler } from './shared/http/error-handler.js';
 import { notFoundHandler } from './shared/http/not-found.js';
@@ -43,7 +43,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
     const api = express.Router();
     api.use(createCoreRouter({ import: options.importOptions }));
-    api.use(photosRouter);
+    api.use(createPhotosRouter());
     api.use(rafflesRouter);
     for (const router of options.extraRouters ?? []) {
         api.use(router);

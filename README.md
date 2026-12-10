@@ -163,3 +163,13 @@ Todas las respuestas usan `ApiResponse` (éxito) o `ApiError` (error) de `src/sh
 - El `requestId` viaja en el header `x-request-id`.
 
 Detalle por endpoint en [`docs/api/contratos.md`](docs/api/contratos.md).
+
+### Subida de fotos en local
+
+Las fotos se suben una por request (`POST /api/album/<slug>/fotos`, `multipart/form-data` con `foto`, `uploadId` y `descripcion` opcional) con el token de alguien que esté en la lista del evento. El servidor vuelve a codificar la imagen (JPEG, sin metadatos, lado mayor de 2560 px) y genera la miniatura con `sharp`; los archivos van a `UPLOADS_DIR/fotos/<eventId>/` y solo se sirven por `GET /api/fotos/<id>/imagen` y `/miniatura`.
+
+```bash
+curl -i -H 'X-Device-Token: <token>' -F "foto=@./foto.jpg" -F "uploadId=$(uuidgen)" http://localhost:3000/api/album/<slug>/fotos
+```
+
+Detalle en [`docs/api/contratos.md`](docs/api/contratos.md) ("Feature 3, fase 1: subida de fotos").
