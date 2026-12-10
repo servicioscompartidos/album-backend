@@ -3,8 +3,8 @@
 ## Descripción
 Backend de una plataforma para **eventos internos** de la empresa. El centro es el **evento** y su **lista de participantes** (la lista de asistencia), y sobre eso funcionan dos módulos:
 
-- **Eventos y participantes** (en Core): el Admin crea el evento y carga la lista de invitados (importación o alta manual). Durante el evento **pasa lista** y marca a los presentes; quien escanea el QR del evento y llena el formulario queda presente solo.
-- **Fotos:** los invitados se registran **una sola vez** en la raíz del sitio (`/`) con **nombre e identidad**, y desde ahí ven el listado de álbumes. Se entra a un evento con su URL o su QR; en cada evento reciben un boleto y suben fotos, ven la galería, descargan fotos y ven la presentación. **El álbum es en tiempo real.**
+- **Eventos y participantes** (en Core): el Admin crea el evento y carga la lista de invitados (importación o alta manual). **La lista decide quién entra al evento.** Durante el evento **pasa lista** y marca a los presentes: solo los presentes entran en las rifas. El QR no marca presente ni suma gente a la lista.
+- **Fotos:** los invitados se registran **una sola vez** en la raíz del sitio (`/`) con **nombre e identidad**, y desde ahí ven el listado de sus álbumes. Se entra a un evento con su URL o su QR, solo si su identidad está en la lista del evento; ahí ven su boleto y suben fotos, ven la galería, descargan fotos y ven la presentación. **El álbum es en tiempo real.**
 - **Rifas:** cada rifa es **de un evento**: un inventario de premios y sorteos entre los **presentes** de ese evento. Quien gana no vuelve a ganar en ese evento (en otro evento sí puede).
 
 La **persona** (nombre e identidad, única en todo el sistema) se guarda una sola vez y se reutiliza entre eventos: quien se registra en un álbum es la misma persona que figura en la lista del evento y que entra en sus rifas.
@@ -59,11 +59,11 @@ Por defecto, salvo que una feature diga otra cosa: `multer` para la subida (a di
 | Ruta | Pantalla | Acceso |
 |---|---|---|
 | `/` | Registro del invitado (nombre e identidad); con el teléfono registrado, el listado de álbumes | Público / Participante |
-| `/evento/$slug` | Entrada del evento (asigna el boleto y lleva al álbum) | Participante |
-| `/evento/$slug/boleto` | Boleto | Participante |
-| `/evento/$slug/album` | Álbum en tiempo real | Participante |
-| `/evento/$slug/subir` | Subir fotos | Participante |
-| `/evento/$slug/presentacion` | Presentación | Participante |
+| `/evento/$slug` | Entrada del evento (valida la lista y lleva al álbum) | Participante en la lista del evento |
+| `/evento/$slug/boleto` | Boleto | Participante en la lista del evento |
+| `/evento/$slug/album` | Álbum en tiempo real | Participante en la lista del evento |
+| `/evento/$slug/subir` | Subir fotos | Participante en la lista del evento |
+| `/evento/$slug/presentacion` | Presentación | Participante en la lista del evento |
 | `/f/$photoId` | Foto (destino del QR de la foto) | Participante del evento de la foto |
 | `/admin/login` | Login del Admin | Público |
 | `/admin/eventos`, `/admin/eventos/$id/fotos` | Eventos y moderación de fotos | Admin |
@@ -128,7 +128,7 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 
 ## Roles
 - **Admin (con login):** es el **único rol de gestión** (no hay Operador). Hace todo: crea los eventos (y sus álbumes), carga la lista de participantes de cada evento y **pasa lista**, modera las fotos (las oculta, las vuelve a mostrar y las elimina), descarga el ZIP y la presentación, y en Rifas crea las rifas de un evento, carga el inventario de premios y los bloques, y **ejecuta los sorteos** desde la pantalla de sorteo.
-- **Participante (registrado, sin contraseña):** se registra una vez en `/` con nombre e identidad. Al entrar a un evento (URL o QR) queda en la lista de ese evento como **presente** y recibe su boleto. Sube fotos, ve la galería, descarga fotos de a una y ve la presentación. **No puede borrar fotos.** Como presente, entra en las rifas de ese evento.
+- **Participante (registrado, sin contraseña):** se registra una vez en `/` con nombre e identidad. Entra a un evento (URL o QR) **solo si su identidad está en la lista** que carga el Admin, y ahí ve su boleto. Sube fotos, ve la galería, descarga fotos de a una y ve la presentación. **No puede borrar fotos.** Entra en las rifas de ese evento cuando el Admin lo marca **presente** al pasar lista.
 - **Visitante (sin registrarse):** no ve nada de los eventos ni el listado de álbumes. Cualquier página de un evento lo lleva al registro de la raíz (`/`).
 
 ## Dominio
@@ -140,12 +140,12 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 - **Usuario Admin:** usuario y contraseña (hash). No es una persona de los eventos. El primero se crea con las variables `ADMIN_INITIAL_USERNAME` y `ADMIN_INITIAL_PASSWORD`.
 - **Evento:** nombre, descripción, fecha, identificador público para la URL (slug) y fecha de creación. Tiene una URL pública y un QR. Cada evento tiene su lista de participantes, su álbum de fotos y sus rifas.
 - **Participante del evento (lista de asistencia):** une una persona con un evento. Una persona está a lo sumo una vez en la lista de cada evento.
-  - **Boleto:** número consecutivo dentro del evento (#001, #002…), asignado cuando la persona entra a la lista (por importación, alta manual o QR). Es el mismo número que se ve en las bolas de la tómbola.
-  - **Asistencia:** `invitado` (cargado por el Admin, todavía no llegó) o `presente` (con la fecha y hora y quién lo marcó: el Admin al pasar lista o la persona al entrar con el QR). El Admin puede desmarcar a un presente.
+  - **Boleto:** número consecutivo dentro del evento (#001, #002…), asignado cuando el Admin suma a la persona a la lista (por importación o alta manual). Es el mismo número que se ve en las bolas de la tómbola.
+  - **Asistencia:** `invitado` (cargado por el Admin, todavía no llegó) o `presente` (con la fecha y hora en que el Admin lo marcó al pasar lista). El Admin puede desmarcar a un presente. **Solo sirve para el sorteo:** entrar al evento depende de estar en la lista, no de estar presente. El QR no marca presente (los valores `qr` de `present_by` y `added_via` quedan en la base sin uso).
   - **Excluido del sorteo:** el Admin puede excluir a alguien de las rifas **de ese evento**, con un motivo, y volver a incluirlo. No afecta otros eventos.
   - **Ganador:** si ganó en alguna rifa del evento (lo escribe el sorteo, feature de Rifas). No vuelve a ganar en ese evento; en otros eventos sí puede.
   - **Elegible para las rifas del evento:** presente, no excluido y sin premio en ese evento.
-- **Sesión de dispositivo:** un token que se genera al registrarse en `/` y se guarda en el navegador. Es **del contacto, no de un evento**: con el mismo token entra a todos los eventos. Si el participante vuelve a escanear un QR, entra directo. Si el token se pierde, se vuelve a registrar en `/` con la misma identidad y recupera su contacto y sus boletos. **Sin registro en ese teléfono no se puede ver nada:** el listado de álbumes, y en los eventos el álbum, el boleto, la subida, la presentación y la foto de un QR, redirigen al registro (`/?redirect=...`) y, al registrarse, vuelven a la página que se quería abrir.
+- **Sesión de dispositivo:** un token que se genera al registrarse en `/` y se guarda en el navegador. Es **del contacto, no de un evento**: con el mismo token entra a todos los eventos. Si el participante vuelve a escanear un QR, entra directo (si está en la lista de ese evento). Si el token se pierde, se vuelve a registrar en `/` con la misma identidad y recupera su contacto y sus boletos. **Sin registro en ese teléfono no se puede ver nada:** el listado de álbumes, y en los eventos el álbum, el boleto, la subida, la presentación y la foto de un QR, redirigen al registro (`/?redirect=...`) y, al registrarse, vuelven a la página que se quería abrir.
 
 ### Fotos
 - **Foto:** pertenece a un evento y al participante del evento que la subió. Tiene su propia URL pública y su propio QR. Guarda el archivo en disco y en la BD su ruta, el nombre del archivo, una **descripción opcional**, la fecha de creación y `hidden_at` (si está oculta).
@@ -161,7 +161,7 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 ### Core
 1. **Participantes del evento (Admin, `/admin/participantes`):** la lista de asistencia de un evento. Se entra eligiendo el evento.
    - **Antes del evento, cargar a los invitados:** importar Excel o CSV (en segundo plano, con barra de avance por SSE) o agregar a mano (nombre e identidad, formato `0000-0000-00000`). Si la persona ya existe en el sistema, se suma a la lista del evento; solo se saltea si ya estaba en esa lista.
-   - **Durante el evento, pasar lista:** buscar por nombre, identidad o boleto y marcar **Presente** (y desmarcar). Quien entra con el QR del evento y llena el formulario queda presente solo.
+   - **Durante el evento, pasar lista:** buscar por nombre, identidad o boleto y marcar **Presente** (y desmarcar). Solo el Admin marca presentes: entrar con el QR no cuenta como asistencia.
    - Ver la lista con un resumen (invitados, presentes, excluidos y, con Rifas, ganadores) y filtrar por Todos, Invitados, Presentes, Excluidos y Ganadores.
    - **Excluir del sorteo** a alguien de ese evento, con un motivo, y volver a incluirlo.
    - Editar el nombre o la identidad de una persona, y **quitarla de la lista** del evento (no se puede si ganó un premio en ese evento, para no perder el historial).
@@ -172,8 +172,8 @@ Sin contraseña para los participantes, sin app que descargar y sin pasos extra.
 
 ### Fotos
 5. **Inicio = formulario de registro en la raíz (`/`):** es la ruta principal del sitio, y también adonde redirige cualquier página de un evento si el teléfono no está registrado. Pide solo **Nombre** e **Identidad** (con máscara `0000-0000-00000`), y en el mismo formulario muestra el aviso de privacidad: *"Las fotos que compartas serán visibles para los asistentes de los eventos."* Crea o reutiliza el contacto, genera el token del dispositivo y lleva al `redirect` (la página del evento que se quería abrir) o al listado de álbumes. Si el teléfono ya está registrado, `/` no muestra el formulario: muestra el listado.
-   - **Entrada a un evento (`/evento/$slug`, la URL y el QR del evento):** sin registro en el teléfono, primero el formulario de `/` y después vuelve al evento. Con el teléfono registrado, suma a la persona a la lista del evento (o la reconoce si estaba invitada) y la marca **presente**, con su boleto. La primera vez muestra el boleto en grande y lleva al álbum; las siguientes va directo al álbum.
-6. **Listado de álbumes (`/`, con el teléfono registrado):** muestra todos los eventos con su álbum, del más reciente al más viejo. Lo ve cualquier participante registrado; al tocar uno, entra al evento.
+   - **Entrada a un evento (`/evento/$slug`, la URL y el QR del evento):** sin registro en el teléfono, primero el formulario de `/` y después vuelve al evento. Con el teléfono registrado, valida que la identidad esté en la **lista del evento**: si está, entra al álbum; si no, muestra "No estás en la lista de este evento" (con "¿No sos vos? Cambiar de persona"). Quien no está en la lista igual queda registrado: si el Admin lo agrega después, al volver a escanear entra sin llenar nada. Entrar no marca presente ni suma a la lista. En todas las páginas del evento se ve un chip con el boleto (`Boleto #012`) que abre `/evento/$slug/boleto`.
+6. **Listado de álbumes (`/`, con el teléfono registrado):** muestra **solo los eventos en cuya lista está la persona**, del más reciente al más viejo; al tocar uno, entra al evento. Sin eventos: "Todavía no estás en ningún evento".
 7. **Vista de álbum (tiempo real):** fotos con **infinite scroll**, de la más reciente a la más vieja, sin otros filtros. La API las entrega paginadas, con cursor. Las fotos ocultas solo las ve el Admin.
    - **Tiempo real:** todos los que tienen el álbum abierto reciben al instante las fotos nuevas, las que se ocultan y las que se borran, sin recargar la página. Se ve un indicador **"En vivo"**.
    - **Foto nueva:** si la persona está arriba del todo, la foto aparece al principio de la grilla con una animación corta. Si bajó a ver fotos más viejas, la grilla **no se mueve**: aparece una píldora "↑ 3 fotos nuevas" y, al tocarla, sube y las muestra.

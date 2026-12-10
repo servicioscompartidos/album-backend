@@ -26,7 +26,7 @@ Cambio de modelo (2026-12-09): el centro es el evento y su lista de participante
 |---|---|---|---|
 | 1. Marca del panel y eventos | Sidebar en azul UNO con el amarillo para el ítem activo, logo oficial y revisión de la paleta del panel. "Contactos" pasa a "Participantes" (`/admin/participantes`), con un switch Activo/Desactivado por fila. Eventos (`/admin/eventos`) en una cuadrícula de tarjetas: crear, editar (lápiz), eliminar, copiar el enlace y QR en PNG o SVG. URL pública `/evento/<slug>`. | `feature-2-fase-1-eventos*.md` | ✅ 2026-12-09 |
 | 2. Participantes del evento | `/admin/participantes` por evento: selector de evento, resumen "X de Y llegaron", alta (modal) e importación por SSE por evento, pasar lista (Marcar presente / Deshacer), excluir del sorteo con motivo, editar a la persona y quitar de la lista. Boleto consecutivo por evento que no se reutiliza. Tabla `event_participants` (migración `0005`); las personas pierden el estado global y se retira `/api/contactos`. En Eventos, "Ver participantes". Incluye el pulido de Eventos y Participantes (skill unslop) y los toasts abajo a la derecha. | `feature-2-fase-2-participantes*.md` | ✅ 2026-12-09 |
-| 3. Entrada por QR | `/evento/$slug`: sin registro, el formulario y de vuelta; con registro, queda presente con su boleto (pantalla del boleto). Listado de álbumes en `/` con los eventos reales. | — | ⏳ |
+| 3. Entrada por QR | `/evento/$slug`: sin registro, el formulario y de vuelta. **La lista del evento decide quién entra** (fuera de la lista, un aviso con "Cambiar de persona"); entrar no marca presente (eso lo hace solo el Admin, para el sorteo). Cabecera del evento con el chip `Boleto #012` y página del boleto. Listado de `/` con los eventos de la persona. Textos de la API: "dirección" → "enlace". | `feature-2-fase-3-entrada-qr*.md` | 🔨 en `dev` 2026-12-10 |
 
 ## Feature 3: Fotos 💡
 
@@ -56,7 +56,8 @@ Depende de la feature 2 (eventos y participantes), no de Fotos.
 - **Prueba de 50 fotos con infinite scroll:** va con la fase 2 de Fotos (feature 3).
 - **Avisos del CI (no frenan nada):** acciones de GitHub que todavía usan Node 20 y `FROM --platform` fijo en el `Dockerfile` del backend.
 - **Decisiones pendientes:** las de `docs/project-context.md`, sobre todo acceso y HTTPS (antes de la subida de fotos) y la tecnología del tiempo real.
+- **Toasts en el celular del Admin:** en 390 px los toasts apilados tapan los controles de la lista (el switch de exclusión) al pasar lista. El e2e de Participantes los vuelve transparentes a los clics; falta resolverlo en la pantalla (menos toasts o más arriba en móvil).
+- **Cierre de la feature 2:** documentarla en `docs/features/eventos-participantes.md` y agregarla a "Features implementadas" del contexto.
 - **Detalles de Participantes (chicos):** el nombre y la fecha del evento se repiten en el selector y en el eyebrow; "Anterior" y "Siguiente" se ven con una sola página.
-- **Textos de la API que todavía dicen "contacto" o "dirección":** identidad repetida ("Ya hay un contacto con esa identidad") y slug ("Ya hay un evento con esa dirección", y el aviso al cambiarlo). Pasarlos a "persona"/"participante" y "enlace".
 - **Personas de prueba del registro:** los e2e del registro no pueden borrar las personas que crean (no hay endpoint desde que se retiró `/api/contactos`); quedan en la base local.
 - **Admin de producción:** cambiar la contraseña del admin existente (las variables `ADMIN_INITIAL_*` solo crean el primero). Falta elegir cómo.

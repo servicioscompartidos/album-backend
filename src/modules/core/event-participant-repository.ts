@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '../../db/client.js';
 import { contacts, eventParticipants, events, type Contact, type EventParticipantRow } from './schema.js';
 import { escapeLike, pgErrorCode, PG_UNIQUE_VIOLATION } from './pg-errors.js';
@@ -335,4 +335,54 @@ export async function removeParticipant(eventId: string, participantId: string):
         .where(and(eq(eventParticipants.id, participantId), eq(eventParticipants.eventId, eventId)))
         .returning({ id: eventParticipants.id });
     return deleted.length > 0;
+}
+
+export type ParticipantEventRow = {
+    slug: string;
+    name: string;
+    description: string | null;
+    eventDate: string;
+    ticketNumber: number;
+};
+
+/** Los eventos en cuya lista está la persona, del más reciente al más viejo (una sola consulta). */
+export async function listContactEvents(contactId: string): Promise<ParticipantEventRow[]> {
+    return db
+        .select({
+            slug: events.slug,
+            name: events.name,
+            description: events.description,
+            eventDate: events.eventDate,
+            ticketNumber: eventParticipants.ticketNumber
+        })
+        .from(eventParticipants)
+        .innerJoin(events, eq(events.id, eventParticipants.eventId))
+        .where(eq(eventParticipants.contactId, contactId))
+        .orderBy(desc(events.eventDate), desc(events.createdAt));
+}
+
+/**
+ * El evento por slug con el boleto de la persona (una sola consulta con `LEFT JOIN`).
+ * `null` si no hay evento con ese slug; `ticketNumber` es `null` si la persona no está en su lista.
+ */
+export async function findEventForContact(
+    slug: string,
+    contactId: string
+): Promise<(Omit<ParticipantEventRow, 'ticketNumber'> & { ticketNumber: number | null }) | null> {
+    const [row] = await db
+        .select({
+            slug: events.slug,
+            name: events.name,
+            description: events.description,
+            eventDate: events.eventDate,
+            ticketNumber: eventParticipants.ticketNumber
+        })
+        .from(events)
+        .leftJoin(
+            eventParticipants,
+            and(eq(eventParticipants.eventId, events.id), eq(eventParticipants.contactId, contactId))
+        )
+        .where(eq(events.slug, slug))
+        .limit(1);
+    return row ?? null;
 }

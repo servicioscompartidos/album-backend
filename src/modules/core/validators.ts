@@ -405,3 +405,21 @@ export const importacionIniciadaDataSchema = z.object({
     importacion: z.object({ id: z.string(), eventoId: z.uuid(), total: z.number().int() })
 });
 export type ImportacionIniciadaData = z.infer<typeof importacionIniciadaDataSchema>;
+
+/* ------------------------------- Feature 2, fase 3: entrada al evento ------------------------------- */
+
+/** Evento en las respuestas del participante: sin datos del Admin ni asistencia ni exclusión. */
+export const eventoParticipanteSchema = z.object({
+    slug: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    boleto: z.number().int().min(1)
+});
+export type EventoParticipante = z.infer<typeof eventoParticipanteSchema>;
+
+export const eventosParticipanteDataSchema = z.object({ eventos: z.array(eventoParticipanteSchema) });
+export type EventosParticipanteData = z.infer<typeof eventosParticipanteDataSchema>;
+
+export const eventoParticipanteDataSchema = z.object({ evento: eventoParticipanteSchema });
+export type EventoParticipanteData = z.infer<typeof eventoParticipanteDataSchema>;

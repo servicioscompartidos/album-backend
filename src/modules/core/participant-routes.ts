@@ -1,12 +1,26 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { ApiError, ApiResponse } from '../../shared/http/api-response.js';
 import { send } from '../../shared/http/send.js';
 import { validate } from '../../shared/http/validate.js';
 import { readDeviceToken } from './device-token.js';
-import { participantNotFound } from './require-participant.js';
+import { entrarAEvento, listEventosDeParticipante } from './event-participant-service.js';
+import { participantNotFound, requireParticipant } from './require-participant.js';
 import { registerParticipante, resolveParticipante } from './service.js';
-import { registroBodySchema, type ParticipanteMeData, type RegistroData } from './validators.js';
+import {
+    registroBodySchema,
+    type EventoParticipanteData,
+    type EventosParticipanteData,
+    type Participante,
+    type ParticipanteMeData,
+    type RegistroData
+} from './validators.js';
+
+/** El participante que dejó `requireParticipant` (si falta, el 401 de siempre). */
+function participanteDe(req: Request): Participante {
+    if (req.participante === undefined) throw participantNotFound();
+    return req.participante;
+}
 
 /** Registros permitidos por IP dentro de la ventana (cuentan todos los intentos). */
 export const REGISTRO_MAX_ATTEMPTS = 20;
@@ -68,6 +82,34 @@ export function createParticipantRouter(): Router {
                 title: 'Registro activo',
                 message: 'Este teléfono está registrado.',
                 data: { participante }
+            })
+        );
+    });
+
+    /** GET /api/participantes/me/eventos — los eventos en cuya lista está la persona. */
+    router.get('/participantes/me/eventos', requireParticipant, async (req, res) => {
+        const eventos = await listEventosDeParticipante(participanteDe(req).id);
+        send(
+            res,
+            new ApiResponse<EventosParticipanteData>({
+                statusCode: 200,
+                title: 'Tus eventos',
+                message: 'Eventos en los que estás en la lista.',
+                data: { eventos }
+            })
+        );
+    });
+
+    /** GET /api/participantes/me/eventos/:slug — entrar a un evento (solo lectura; no marca presente). */
+    router.get('/participantes/me/eventos/:slug', requireParticipant, async (req, res) => {
+        const evento = await entrarAEvento(participanteDe(req).id, String(req.params['slug']));
+        send(
+            res,
+            new ApiResponse<EventoParticipanteData>({
+                statusCode: 200,
+                title: 'Evento',
+                message: 'Estás en la lista de este evento.',
+                data: { evento }
             })
         );
     });

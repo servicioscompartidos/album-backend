@@ -1313,11 +1313,11 @@ Ejemplo de `Evento` (así viene siempre):
 |---|---|---|---|---|
 | 400 | `Datos inválidos` | `Revisa los campos marcados.` | Nombre corto/largo (`name`), descripción de más de 500 (`description`), fecha inválida o ausente (`eventDate`), slug inválido o reservado (`slug`), body que no es un objeto (`path: ""`, `Enviá el nombre y la fecha del evento.`). | `[{ path: "name" \| "description" \| "eventDate" \| "slug" \| "", message }]` |
 | 401 | `Sesión expirada` | `Tu sesión terminó. Iniciá sesión nuevamente.` | Sin cookie de Admin válida. | `null` |
-| 409 | `Slug repetido` | `Ya hay un evento con esa dirección. Elegí otra.` | El `slug` explícito ya lo usa otro evento. | `{ "path": ["slug"] }` (el frontend lo pone como error del campo `slug`) |
+| 409 | `Slug repetido` | `Ya hay un evento con ese enlace. Elegí otro.` | El `slug` explícito ya lo usa otro evento. | `{ "path": ["slug"] }` (el frontend lo pone como error del campo `slug`) |
 
 ```json
 {
-  "message": "Ya hay un evento con esa dirección. Elegí otra.",
+  "message": "Ya hay un evento con ese enlace. Elegí otro.",
   "data": { "path": ["slug"] },
   "title": "Slug repetido",
   "success": false,
@@ -1369,7 +1369,7 @@ Ejemplo de `Evento` (así viene siempre):
   "message": "Evento actualizado.",
   "success": true,
   "data": { "evento": { "...": "..." } },
-  "warnings": ["La dirección del evento cambió: los QR impresos antes dejan de funcionar."]
+  "warnings": ["El enlace del evento cambió: los QR impresos antes dejan de funcionar."]
 }
 ```
 
@@ -1862,4 +1862,168 @@ curl -b cookies.txt -X DELETE $E/<participanteId>
 curl -b cookies.txt -H 'content-type: application/json' -d @importacion.json $E/importaciones
 curl -N -b cookies.txt http://localhost:3000/api/participantes/importaciones/<importacionId>/eventos
 curl -b cookies.txt http://localhost:3000/api/participantes/importaciones/<importacionId>
+```
+
+## Feature 2, fase 3: entrada al evento
+
+Pantallas: **`/`** (con el teléfono registrado, el listado de álbumes: los eventos en cuya lista está la persona) y **`/evento/<slug>`** (el destino del QR). Módulo: `core` (`participant-routes.ts`, `event-participant-repository.ts`).
+
+**El flujo:**
+- El invitado escanea el QR (`/evento/<slug>`). Si el teléfono no está registrado, el frontend lo manda al registro de `/` y después vuelve al evento. **El registro no cambia.**
+- **La lista del Admin decide quién entra.** Si la persona del token está en la lista de ese evento, entra (`200`); si no, `403` y el frontend muestra el aviso. Quien no está en la lista igual queda registrado: si el Admin lo agrega después, entra sin volver a registrarse.
+- **Entrar no marca presente ni suma a la lista.** "Presente" lo marca solo el Admin al pasar lista y solo cuenta para el sorteo. Las dos rutas son de **solo lectura**: no modifican `event_participants` (ni asistencia ni boleto) y no tocan `last_seen_at`.
+- Los valores `qr` de `presentePor` y `agregadoPor` (contrato de la fase 2) ya no los produce nadie; siguen en el enum.
+- Un participante **excluido del sorteo** entra igual y la respuesta **no** lo dice (ni la asistencia): el participante solo ve el evento y su boleto.
+
+**Acceso de las dos rutas:** participante, header `X-Device-Token` (`requireParticipant`). Comparten este error (se omite de las tablas):
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 401 | `Registro no encontrado` | `Registrate para continuar.` | Sin header, token inventado o persona borrada. En una ruta del evento, el frontend borra el registro del teléfono y manda a `/`. | `null` |
+
+### Esquema
+
+Copiado textual de `src/modules/core/validators.ts` (sección "Feature 2, fase 3"). Es lo que ve el participante: **sin** `id`, `url` ni fechas de auditoría, y **sin** asistencia ni exclusión. `boleto` es el número de la persona en ese evento (el frontend lo muestra como `#012`).
+
+```ts
+export const eventoParticipanteSchema = z.object({
+    slug: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    boleto: z.number().int().min(1)
+});
+
+export const eventosParticipanteDataSchema = z.object({ eventos: z.array(eventoParticipanteSchema) });
+export const eventoParticipanteDataSchema = z.object({ evento: eventoParticipanteSchema });
+```
+
+### `GET /api/participantes/me/eventos`
+
+Los eventos en cuya lista está la persona del token, del más reciente al más viejo (`eventDate` desc, después fecha de creación desc). **Sin paginación.** Si la quitan de la lista de un evento, ese evento deja de aparecer. No hay params ni query.
+
+`200` `Tus eventos` / `Eventos en los que estás en la lista.`:
+
+```json
+{
+  "statusCode": 200,
+  "title": "Tus eventos",
+  "message": "Eventos en los que estás en la lista.",
+  "success": true,
+  "data": {
+    "eventos": [
+      {
+        "slug": "fiesta-de-fin-de-ano-2026",
+        "name": "Fiesta de Fin de Año 2026",
+        "description": "Salón principal, 7 p. m.",
+        "eventDate": "2026-12-20",
+        "boleto": 12
+      },
+      {
+        "slug": "cena-2026",
+        "name": "Cena 2026",
+        "description": null,
+        "eventDate": "2026-06-05",
+        "boleto": 3
+      }
+    ]
+  }
+}
+```
+
+Sin eventos (`200`, misma `title` y `message`):
+
+```json
+{
+  "statusCode": 200,
+  "title": "Tus eventos",
+  "message": "Eventos en los que estás en la lista.",
+  "success": true,
+  "data": { "eventos": [] }
+}
+```
+
+Errores: solo el `401` de arriba.
+
+### `GET /api/participantes/me/eventos/:slug`
+
+Entrar a un evento por su slug (el del QR). Param `slug`: **cualquier texto**; no se valida con 400.
+
+`200` `Evento` / `Estás en la lista de este evento.`:
+
+```json
+{
+  "statusCode": 200,
+  "title": "Evento",
+  "message": "Estás en la lista de este evento.",
+  "success": true,
+  "data": {
+    "evento": {
+      "slug": "fiesta-de-fin-de-ano-2026",
+      "name": "Fiesta de Fin de Año 2026",
+      "description": null,
+      "eventDate": "2026-12-20",
+      "boleto": 12
+    }
+  }
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 403 | `No estás en la lista` | `Tu identidad no está en la lista de este evento. Hablá con el organizador.` | El evento existe pero la persona no está en su lista (nunca estuvo, o el Admin la quitó). | `null` |
+| 404 | `Evento no disponible` | `Este evento ya no está disponible.` | No hay evento con ese slug. **Un slug con formato inválido (`ABC`, `a`) también es `404`, no `400`:** para el participante es una URL que no existe. | `null` |
+
+```json
+{
+  "message": "Tu identidad no está en la lista de este evento. Hablá con el organizador.",
+  "data": null,
+  "title": "No estás en la lista",
+  "success": false,
+  "statusCode": 403
+}
+```
+
+```json
+{
+  "message": "Este evento ya no está disponible.",
+  "data": null,
+  "title": "Evento no disponible",
+  "success": false,
+  "statusCode": 404
+}
+```
+
+```json
+{
+  "message": "Registrate para continuar.",
+  "data": null,
+  "title": "Registro no encontrado",
+  "success": false,
+  "statusCode": 401
+}
+```
+
+### Reglas
+
+- La lista del Admin decide la entrada; entrar no marca presente, no suma a la lista ni cambia el boleto.
+- Orden de las comprobaciones: `401` (token) → `404` (slug sin evento, incluido el de formato inválido) → `403` (no está en la lista) → `200`.
+- Las respuestas nunca llevan la identidad de otras personas ni datos del Admin.
+
+### Cambio de textos (Admin, fase 1 de la feature 2)
+
+"dirección" pasa a "enlace" (ya actualizado arriba en la sección "Feature 2, fase 1: eventos"):
+- `409` `Slug repetido`: `Ya hay un evento con ese enlace. Elegí otro.`
+- `warnings` del `PATCH /api/eventos/:id` al cambiar el slug: `El enlace del evento cambió: los QR impresos antes dejan de funcionar.`
+
+### Probar a mano
+
+Un token de prueba: registrar a la persona (`POST /api/participantes/registro`, devuelve `data.token`), y con la cookie del Admin (login con `ADMIN_INITIAL_*` del `.env`) agregarla a la lista del evento (`POST /api/eventos/<eventoId>/participantes` con la misma identidad).
+
+```bash
+curl -s -H 'content-type: application/json' -d '{"name":"Ana Pérez","identidad":"0801199900001"}' http://localhost:3000/api/participantes/registro   # data.token
+curl -i -c cookies.txt -H 'content-type: application/json' -d '{"username":"<ADMIN_INITIAL_USERNAME>","password":"<ADMIN_INITIAL_PASSWORD>"}' http://localhost:3000/api/auth/login
+curl -b cookies.txt -H 'content-type: application/json' -d '{"name":"Ana Pérez","identidad":"0801199900001"}' http://localhost:3000/api/eventos/<eventoId>/participantes
+curl -H 'X-Device-Token: <token>' http://localhost:3000/api/participantes/me/eventos
+curl -H 'X-Device-Token: <token>' http://localhost:3000/api/participantes/me/eventos/<slug>
 ```

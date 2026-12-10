@@ -13,7 +13,7 @@ import {
     type ListarEventosData
 } from './validators.js';
 
-const SLUG_WARNING = 'La dirección del evento cambió: los QR impresos antes dejan de funcionar.';
+const SLUG_WARNING = 'El enlace del evento cambió: los QR impresos antes dejan de funcionar.';
 
 /** Rutas de eventos del Admin (contrato: docs/api/contratos.md#feature-2-fase-1-eventos). */
 export function createEventRouter(): Router {

@@ -1,18 +1,21 @@
 import type { ApiError } from '../../shared/http/api-response.js';
-import { conflict, notFound } from '../../shared/http/errors.js';
+import { conflict, forbidden, notFound } from '../../shared/http/errors.js';
 import { findEventById } from './event-repository.js';
 import {
     addManualParticipant,
     countContactEvents,
     EventGoneError,
     findContactByIdentidad,
+    findEventForContact,
     findParticipant,
+    listContactEvents,
     listParticipants,
     removeParticipant,
     setAttendance,
     setExclusion,
     summarizeParticipants,
     updateContactFields,
+    type ParticipantEventRow,
     type ParticipantWithContact
 } from './event-participant-repository.js';
 import { pgErrorCode, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from './pg-errors.js';
@@ -20,6 +23,7 @@ import type {
     AgregarParticipanteBody,
     AsistenciaBody,
     EditarParticipanteBody,
+    EventoParticipante,
     ExclusionBody,
     ListarParticipantesData,
     ListarParticipantesQuery,
@@ -199,4 +203,35 @@ export async function quitarParticipante(eventId: string, participantId: string)
         }
         throw error;
     }
+}
+
+/* ------------------------------- Entrada al evento (participante) ------------------------------- */
+
+function toEventoParticipante(row: ParticipantEventRow & { ticketNumber: number }): EventoParticipante {
+    return {
+        slug: row.slug,
+        name: row.name,
+        description: row.description,
+        eventDate: row.eventDate,
+        boleto: row.ticketNumber
+    };
+}
+
+export async function listEventosDeParticipante(contactId: string): Promise<EventoParticipante[]> {
+    return (await listContactEvents(contactId)).map(toEventoParticipante);
+}
+
+/** Entrar a un evento: 404 si no existe el slug (cualquier formato), 403 si la persona no está en su lista. */
+export async function entrarAEvento(contactId: string, slug: string): Promise<EventoParticipante> {
+    const row = await findEventForContact(slug, contactId);
+    if (row === null) {
+        throw notFound({ title: 'Evento no disponible', message: 'Este evento ya no está disponible.' });
+    }
+    if (row.ticketNumber === null) {
+        throw forbidden({
+            title: 'No estás en la lista',
+            message: 'Tu identidad no está en la lista de este evento. Hablá con el organizador.'
+        });
+    }
+    return toEventoParticipante({ ...row, ticketNumber: row.ticketNumber });
 }

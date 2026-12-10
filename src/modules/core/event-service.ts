@@ -59,7 +59,7 @@ function eventNotFound(): ApiError<null> {
 function slugRepetido(): ApiError<{ path: string[] }> {
     return conflict({
         title: 'Slug repetido',
-        message: 'Ya hay un evento con esa dirección. Elegí otra.',
+        message: 'Ya hay un evento con ese enlace. Elegí otro.',
         data: { path: ['slug'] }
     });
 }

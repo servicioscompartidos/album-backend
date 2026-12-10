@@ -100,7 +100,7 @@ describe('crear', () => {
         expect(res.status).toBe(409);
         expect(bodyOf(res)).toMatchObject({
             title: 'Slug repetido',
-            message: 'Ya hay un evento con esa dirección. Elegí otra.',
+            message: 'Ya hay un evento con ese enlace. Elegí otro.',
             data: { path: ['slug'] }
         });
     });
@@ -207,7 +207,7 @@ describe('editar', () => {
         const body = bodyOf<EventoData>(res);
         expect(body.data.evento.slug).toBe(newSlug);
         expect(body.data.evento.url.endsWith(`/evento/${newSlug}`)).toBe(true);
-        expect(body.warnings).toEqual(['La dirección del evento cambió: los QR impresos antes dejan de funcionar.']);
+        expect(body.warnings).toEqual(['El enlace del evento cambió: los QR impresos antes dejan de funcionar.']);
     });
 
     it('409 si el slug es de otro, 404 y 400 con body vacío', async () => {
