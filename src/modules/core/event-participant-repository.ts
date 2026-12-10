@@ -399,13 +399,15 @@ export async function findEventForContact(
     return row ?? null;
 }
 
-/** El nombre de cada participante del evento, en una sola consulta (`participanteId → nombre`). */
-export async function listParticipantNames(participantIds: string[]): Promise<Map<string, string>> {
+/** El nombre y el boleto de cada participante del evento, en una sola consulta (`participanteId → datos`). */
+export async function listParticipantNames(
+    participantIds: string[]
+): Promise<Map<string, { name: string; ticketNumber: number }>> {
     if (participantIds.length === 0) return new Map();
     const rows = await db
-        .select({ id: eventParticipants.id, name: contacts.name })
+        .select({ id: eventParticipants.id, name: contacts.name, ticketNumber: eventParticipants.ticketNumber })
         .from(eventParticipants)
         .innerJoin(contacts, eq(contacts.id, eventParticipants.contactId))
         .where(inArray(eventParticipants.id, participantIds));
-    return new Map(rows.map((row) => [row.id, row.name]));
+    return new Map(rows.map((row) => [row.id, { name: row.name, ticketNumber: row.ticketNumber }]));
 }

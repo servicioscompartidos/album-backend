@@ -1,6 +1,7 @@
 import { db } from '../../db/client.js';
 import { logger } from '../../shared/logger.js';
 import {
+    countPhotoSummary,
     countVisiblePhotos,
     deleteChangesBefore,
     findGlobalLastChangeId,
@@ -12,8 +13,15 @@ import {
     type Tx
 } from './repository.js';
 import type { AlbumChangeRow } from './schema.js';
-import { toFotos } from './serializer.js';
-import type { AlbumChangeType, AlbumEventoFoto, AlbumEventoId, AlbumReset } from './validators.js';
+import { toFotos, toFotosAdmin } from './serializer.js';
+import type {
+    AdminEventoFoto,
+    AdminEventoId,
+    AlbumChangeType,
+    AlbumEventoFoto,
+    AlbumEventoId,
+    AlbumReset
+} from './validators.js';
 
 /**
  * Registro de cambios del álbum y su canal en vivo.
@@ -28,8 +36,12 @@ export type AlbumChange = AlbumChangeRow;
 export type AlbumMessage = {
     id: number;
     event: AlbumChangeType | 'reset';
-    data: AlbumEventoFoto | AlbumEventoId | AlbumReset;
+    data: AlbumEventoFoto | AlbumEventoId | AdminEventoFoto | AdminEventoId | AlbumReset;
 };
+
+/** Para quién se arma el canal: el participante (solo fotos visibles, con `total`) o el Admin (todas, con `FotoAdmin` y `resumen`). */
+export type Audience = 'participante' | 'admin';
+const AUDIENCES: readonly Audience[] = ['participante', 'admin'];
 
 /** Retención del registro y tope de cambios que se reenvían: más que eso, el cliente recarga (`reset`). */
 export const CHANGES_RETENTION_MS = 48 * 60 * 60 * 1000;
@@ -39,29 +51,32 @@ export const MAX_REPLAY = 500;
 /* ------------------------------- Pub/sub en memoria ------------------------------- */
 
 type Listener = (message: AlbumMessage) => void;
-const subscribers = new Map<string, Set<Listener>>();
+const subscribers: Record<Audience, Map<string, Set<Listener>>> = { participante: new Map(), admin: new Map() };
 
 /** Suscribe a los cambios en vivo de un evento. Devuelve la función que borra la suscripción (idempotente). */
-export function subscribeAlbum(eventId: string, listener: Listener): () => void {
-    let set = subscribers.get(eventId);
+export function subscribeAlbum(eventId: string, listener: Listener, audience: Audience = 'participante'): () => void {
+    const byEvent = subscribers[audience];
+    let set = byEvent.get(eventId);
     if (set === undefined) {
         set = new Set();
-        subscribers.set(eventId, set);
+        byEvent.set(eventId, set);
     }
     set.add(listener);
     return () => {
-        const current = subscribers.get(eventId);
+        const current = byEvent.get(eventId);
         if (current === undefined) return;
         current.delete(listener);
-        if (current.size === 0) subscribers.delete(eventId);
+        if (current.size === 0) byEvent.delete(eventId);
     };
 }
 
-/** Cuántos suscriptores hay conectados (de un evento o en total): para las pruebas de fugas. */
+/** Cuántos suscriptores hay conectados (de un evento o en total, de los dos canales): para las pruebas de fugas. */
 export function albumSubscriberCount(eventId?: string): number {
-    if (eventId !== undefined) return subscribers.get(eventId)?.size ?? 0;
     let total = 0;
-    for (const set of subscribers.values()) total += set.size;
+    for (const audience of AUDIENCES) {
+        if (eventId !== undefined) total += subscribers[audience].get(eventId)?.size ?? 0;
+        else for (const set of subscribers[audience].values()) total += set.size;
+    }
     return total;
 }
 
@@ -69,11 +84,18 @@ export function albumSubscriberCount(eventId?: string): number {
 
 /**
  * Arma los mensajes de una lista de cambios del mismo evento (en orden): una consulta de fotos, una de autores
- * y una de total para todos. Los `foto-nueva`/`foto-actualizada`/`foto-visible` de una foto que ya no está o está
- * oculta se omiten (los cambios posteriores la sacan igual).
+ * y una de total para todos. Participante: los `foto-nueva`/`foto-actualizada`/`foto-visible` de una foto que ya no
+ * está o está oculta se omiten (los cambios posteriores la sacan igual). Admin: lleva `FotoAdmin` y `resumen`, también
+ * en `foto-oculta`; se omiten los de una foto que ya no existe.
  */
-export async function buildMessages(eventId: string, changes: AlbumChange[]): Promise<AlbumMessage[]> {
+export async function buildMessages(
+    eventId: string,
+    changes: AlbumChange[],
+    audience: Audience = 'participante'
+): Promise<AlbumMessage[]> {
     if (changes.length === 0) return [];
+    if (audience === 'admin') return buildAdminMessages(eventId, changes);
+
     const withPhoto = changes.filter(
         (c) => c.type === 'foto-nueva' || c.type === 'foto-actualizada' || c.type === 'foto-visible'
     );
@@ -94,20 +116,40 @@ export async function buildMessages(eventId: string, changes: AlbumChange[]): Pr
     return messages;
 }
 
+async function buildAdminMessages(eventId: string, changes: AlbumChange[]): Promise<AlbumMessage[]> {
+    const withPhoto = changes.filter((c) => c.type !== 'foto-eliminada');
+    const rows = await findPhotosByIds([...new Set(withPhoto.map((c) => c.photoId))]);
+    const fotos = new Map((await toFotosAdmin(rows)).map((foto) => [foto.id, foto]));
+    const resumen = await countPhotoSummary(eventId);
+
+    const messages: AlbumMessage[] = [];
+    for (const change of changes) {
+        if (change.type === 'foto-eliminada') {
+            messages.push({ id: change.id, event: change.type, data: { id: change.photoId, resumen } });
+            continue;
+        }
+        const foto = fotos.get(change.photoId);
+        if (foto !== undefined) messages.push({ id: change.id, event: change.type, data: { foto, resumen } });
+    }
+    return messages;
+}
+
 /* ------------------------------- Publicar ------------------------------- */
 
 /** Una cola por evento: los mensajes salen en el orden en que se publicaron, aunque armarlos tarde distinto. */
 const queues = new Map<string, Promise<void>>();
 
 function notify(change: AlbumChange): void {
-    const listeners = subscribers.get(change.eventId);
-    if (listeners === undefined || listeners.size === 0) return;
+    const audiences = AUDIENCES.filter((audience) => (subscribers[audience].get(change.eventId)?.size ?? 0) > 0);
+    if (audiences.length === 0) return;
     const previous = queues.get(change.eventId) ?? Promise.resolve();
     const next = previous
         .then(async () => {
-            const [message] = await buildMessages(change.eventId, [change]);
-            if (message === undefined) return;
-            for (const listener of [...(subscribers.get(change.eventId) ?? [])]) listener(message);
+            for (const audience of audiences) {
+                const [message] = await buildMessages(change.eventId, [change], audience);
+                if (message === undefined) continue;
+                for (const listener of [...(subscribers[audience].get(change.eventId) ?? [])]) listener(message);
+            }
         })
         .catch((error: unknown) =>
             logger.error({ err: error, changeId: change.id }, 'No se pudo avisar un cambio del álbum')
@@ -201,7 +243,11 @@ export type Replay = { reset: true; ultimoCambio: number } | { reset: false; mes
  * Lo que se perdió un cliente que dice haber visto hasta `lastId`: los cambios del evento con `id` mayor, en orden.
  * `reset` si el id es más viejo que lo que se conserva, es mayor que el último que existe o hay demasiados pendientes.
  */
-export async function loadReplay(eventId: string, lastId: number): Promise<Replay> {
+export async function loadReplay(
+    eventId: string,
+    lastId: number,
+    audience: Audience = 'participante'
+): Promise<Replay> {
     const purged = await ensurePurgeMarker();
     const ultimoCambio = Math.max(await findLastChangeId(eventId), purged);
     const globalLast = Math.max(await findGlobalLastChangeId(), purged);
@@ -209,5 +255,5 @@ export async function loadReplay(eventId: string, lastId: number): Promise<Repla
 
     const changes = await listChangesAfter(eventId, lastId, MAX_REPLAY + 1);
     if (changes.length > MAX_REPLAY) return { reset: true, ultimoCambio };
-    return { reset: false, messages: await buildMessages(eventId, changes) };
+    return { reset: false, messages: await buildMessages(eventId, changes, audience) };
 }

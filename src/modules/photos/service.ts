@@ -2,11 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { conflict, forbidden, notFound } from '../../shared/http/errors.js';
 import { env } from '../../config/env.js';
 import { pgErrorCode, PG_FOREIGN_KEY_VIOLATION } from '../../shared/db/pg-errors.js';
-import { getEventSlug, resolveEventEntry, resolveEventEntryById, type EventEntry } from '../core/index.js';
+import {
+    getEventSlug,
+    requireEvent,
+    resolveEventEntry,
+    resolveEventEntryById,
+    type EventEntry
+} from '../core/index.js';
 import { applyAndPublish, getLastChangeId } from './album-changes.js';
 import { logger } from '../../shared/logger.js';
 import { processPhoto } from './image-processing.js';
 import {
+    countPhotoSummary,
     countVisiblePhotos,
     deletePhotoById,
     findAnyPhoto,
@@ -14,10 +21,11 @@ import {
     findPhotoByUploadId,
     findPhotoInEvent,
     insertPhoto,
-    listVisiblePhotos,
+    listPhotos,
+    setPhotoHidden,
     updatePhotoDescription
 } from './repository.js';
-import { toFotos, toFotoUna } from './serializer.js';
+import { toFotoAdminUna, toFotos, toFotosAdmin, toFotoUna } from './serializer.js';
 import type { PhotoRow } from './schema.js';
 import { photoPaths, removeFiles, writeFileAtomic } from './storage.js';
 import {
@@ -26,6 +34,9 @@ import {
     encodeCursor,
     type AlbumConfigData,
     type DetalleFotoData,
+    type FotoAdmin,
+    type ListarFotosAdminData,
+    type ListarFotosAdminQuery,
     type Foto,
     type ListarFotosData,
     type ListarFotosQuery
@@ -167,7 +178,7 @@ export async function eliminarFoto(fotoId: string): Promise<void> {
 export async function listarFotos(entry: EventEntry, query: ListarFotosQuery): Promise<ListarFotosData> {
     const ultimoCambio = await getLastChangeId(entry.eventId);
     const [rows, total] = await Promise.all([
-        listVisiblePhotos(entry.eventId, query.limite + 1, query.cursor),
+        listPhotos(entry.eventId, query.limite + 1, query.cursor),
         countVisiblePhotos(entry.eventId)
     ]);
     const page = rows.slice(0, query.limite);
@@ -205,4 +216,46 @@ export async function detalleFoto(contactId: string, fotoId: string): Promise<De
 export async function nombreDeDescarga(photo: PhotoRow): Promise<string | null> {
     const slug = await getEventSlug(photo.eventId);
     return slug === null ? null : `${slug}-${photo.id.slice(0, 8)}.jpg`;
+}
+
+/* ------------------------------- Moderación (Admin) ------------------------------- */
+
+/** Las fotos del evento para el Admin (visibles y ocultas), con cursor, el resumen del evento y el `ultimoCambio`. */
+export async function listarFotosAdmin(eventoId: string, query: ListarFotosAdminQuery): Promise<ListarFotosAdminData> {
+    await requireEvent(eventoId);
+    const ultimoCambio = await getLastChangeId(eventoId);
+    const [rows, resumen] = await Promise.all([
+        listPhotos(eventoId, query.limite + 1, query.cursor, query.estado),
+        countPhotoSummary(eventoId)
+    ]);
+    const page = rows.slice(0, query.limite);
+    const last = page.at(-1);
+    return {
+        fotos: await toFotosAdmin(page.map((row) => row.photo)),
+        siguienteCursor:
+            rows.length > query.limite && last !== undefined
+                ? encodeCursor({ createdAt: last.createdAtText, id: last.photo.id })
+                : null,
+        resumen,
+        ultimoCambio
+    };
+}
+
+/**
+ * Oculta o muestra una foto y publica `foto-oculta` / `foto-visible` en la misma transacción. Idempotente:
+ * repetir el estado no escribe ni publica nada. 404 si la foto no existe.
+ */
+export async function cambiarVisibilidad(fotoId: string, oculta: boolean): Promise<FotoAdmin> {
+    const existing = await findAnyPhoto(fotoId);
+    if (existing === null) throw photoNotFound();
+    const { value: changed } = await applyAndPublish<PhotoRow | null>(
+        { eventId: existing.eventId, type: oculta ? 'foto-oculta' : 'foto-visible', photoId: fotoId },
+        async (tx) => {
+            const row = await setPhotoHidden(tx, fotoId, oculta);
+            return { publish: row !== null, value: row };
+        }
+    );
+    const current = changed ?? (await findAnyPhoto(fotoId));
+    if (current === null) throw photoNotFound();
+    return toFotoAdminUna(current);
 }

@@ -1,4 +1,4 @@
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { unauthorized } from '../../shared/http/errors.js';
 import { readSession } from './session.js';
 
@@ -16,3 +16,8 @@ export const requireAdmin: RequestHandler = (req, _res, next) => {
     req.admin = session.admin;
     next();
 };
+
+/** ¿El request trae la cookie de sesión del Admin vigente? Para rutas públicas que dan más al Admin (no responde 401). */
+export function isAdminRequest(req: Request): boolean {
+    return readSession(req) !== null;
+}

@@ -1,7 +1,7 @@
-import { and, asc, count, desc, eq, gt, inArray, isNull, lt, max, min, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, max, min, sql, type SQL } from 'drizzle-orm';
 import { db } from '../../db/client.js';
 import { albumChanges, photos, type AlbumChangeRow, type PhotoRow } from './schema.js';
-import type { AlbumChangeType, AlbumCursor } from './validators.js';
+import type { AlbumChangeType, AlbumCursor, EstadoFoto, ResumenFotos } from './validators.js';
 
 /** Una transacción de Drizzle (las escrituras que publican un cambio comparten la del cambio). */
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -17,16 +17,6 @@ export async function findPhotoInEvent(eventId: string, photoId: string): Promis
         .select()
         .from(photos)
         .where(and(eq(photos.id, photoId), eq(photos.eventId, eventId)))
-        .limit(1);
-    return row ?? null;
-}
-
-/** La foto visible (no oculta) para servir sus archivos. */
-export async function findVisiblePhoto(photoId: string): Promise<PhotoRow | null> {
-    const [row] = await db
-        .select()
-        .from(photos)
-        .where(and(eq(photos.id, photoId), isNull(photos.hiddenAt)))
         .limit(1);
     return row ?? null;
 }
@@ -90,27 +80,65 @@ export async function countVisiblePhotos(eventId: string): Promise<number> {
 export type PhotoPageRow = { photo: PhotoRow; createdAtText: string };
 
 /**
- * Una página de fotos visibles, de la más reciente a la más vieja. El cursor compara `(created_at, id)` con la
- * fecha tal como la guarda PostgreSQL (microsegundos): con milisegundos de JavaScript se perderían fotos del mismo instante.
+ * Una página de fotos del evento, de la más reciente a la más vieja (`estado`: solo visibles por defecto). El cursor
+ * compara `(created_at, id)` con la fecha tal como la guarda PostgreSQL (microsegundos): con milisegundos de
+ * JavaScript se perderían fotos del mismo instante.
  */
-export async function listVisiblePhotos(
+export async function listPhotos(
     eventId: string,
     limit: number,
-    cursor: AlbumCursor | undefined
+    cursor: AlbumCursor | undefined,
+    estado: EstadoFoto = 'visibles'
 ): Promise<PhotoPageRow[]> {
-    const conditions: SQL[] = [eq(photos.eventId, eventId), isNull(photos.hiddenAt)];
+    const conditions: SQL[] = [eq(photos.eventId, eventId)];
+    if (estado === 'visibles') conditions.push(isNull(photos.hiddenAt));
+    if (estado === 'ocultas') conditions.push(isNotNull(photos.hiddenAt));
     if (cursor !== undefined) {
         conditions.push(
             sql`(${photos.createdAt}, ${photos.id}) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`
         );
     }
-    const rows = await db
+    return db
         .select({ photo: photos, createdAtText: sql<string>`${photos.createdAt}::text` })
         .from(photos)
         .where(and(...conditions))
         .orderBy(desc(photos.createdAt), desc(photos.id))
         .limit(limit);
-    return rows;
+}
+
+/** Total, visibles y ocultas del evento (una sola consulta). */
+export async function countPhotoSummary(eventId: string): Promise<ResumenFotos> {
+    const [row] = await db
+        .select({
+            total: count(),
+            visibles: sql<number>`count(*) filter (where ${photos.hiddenAt} is null)`.mapWith(Number),
+            ocultas: sql<number>`count(*) filter (where ${photos.hiddenAt} is not null)`.mapWith(Number)
+        })
+        .from(photos)
+        .where(eq(photos.eventId, eventId));
+    return row ?? { total: 0, visibles: 0, ocultas: 0 };
+}
+
+/** Todas las fotos visibles del evento, de la más vieja a la más nueva (para el ZIP). */
+export async function listAllVisibleAscending(eventId: string): Promise<PhotoRow[]> {
+    return db
+        .select()
+        .from(photos)
+        .where(and(eq(photos.eventId, eventId), isNull(photos.hiddenAt)))
+        .orderBy(asc(photos.createdAt), asc(photos.id));
+}
+
+/**
+ * Oculta (`hidden = true`) o muestra la foto. Devuelve la foto solo si **cambió** (repetir el mismo estado no
+ * toca nada); `null` si ya estaba así o no existe.
+ */
+export async function setPhotoHidden(tx: Tx, photoId: string, hidden: boolean): Promise<PhotoRow | null> {
+    const [row] = await tx
+        .update(photos)
+        .set({ hiddenAt: hidden ? new Date() : null })
+        .where(and(eq(photos.id, photoId), hidden ? isNull(photos.hiddenAt) : isNotNull(photos.hiddenAt)))
+        .returning();
+    return row ?? null;
 }
 
 /** Las vecinas visibles de una foto: la más nueva que ella (`anterior`) y la más vieja (`siguiente`). */

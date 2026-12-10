@@ -269,5 +269,16 @@ export async function entrarAEvento(contactId: string, slug: string): Promise<Ev
  */
 export async function getParticipantAuthors(participantIds: string[]): Promise<Map<string, { nombre: string }>> {
     const names = await listParticipantNames([...new Set(participantIds)]);
-    return new Map([...names].map(([id, nombre]) => [id, { nombre }]));
+    return new Map([...names].map(([id, row]) => [id, { nombre: row.name }]));
+}
+
+/**
+ * Autores para el Admin: nombre y **boleto** (`Ana Torres · #047`). Solo para rutas del Admin: el participante
+ * no recibe el boleto de otros. Una sola consulta para todos los ids.
+ */
+export async function getParticipantAuthorsWithTicket(
+    participantIds: string[]
+): Promise<Map<string, { nombre: string; boleto: number }>> {
+    const names = await listParticipantNames([...new Set(participantIds)]);
+    return new Map([...names].map(([id, row]) => [id, { nombre: row.name, boleto: row.ticketNumber }]));
 }

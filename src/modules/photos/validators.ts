@@ -82,19 +82,19 @@ export function decodeCursor(value: string): AlbumCursor | null {
     return { createdAt, id: id.toLowerCase() };
 }
 
+/** El cursor opaco de la lista: se decodifica y valida; uno que no emitió este servidor es un 400 con `path: "cursor"`. */
+const cursorSchema = z.string({ message: CURSOR_MESSAGE }).transform((value, ctx) => {
+    const decoded = decodeCursor(value);
+    if (decoded === null) {
+        ctx.addIssue({ code: 'custom', message: CURSOR_MESSAGE });
+        return z.NEVER;
+    }
+    return decoded;
+});
+
 /** Query de GET /api/album/:slug/fotos */
 export const listarFotosQuerySchema = z.object({
-    cursor: z
-        .string({ message: CURSOR_MESSAGE })
-        .transform((value, ctx) => {
-            const decoded = decodeCursor(value);
-            if (decoded === null) {
-                ctx.addIssue({ code: 'custom', message: CURSOR_MESSAGE });
-                return z.NEVER;
-            }
-            return decoded;
-        })
-        .optional(),
+    cursor: cursorSchema.optional(),
     limite: z.coerce
         .number({ message: LIMIT_MESSAGE })
         .int({ message: LIMIT_MESSAGE })
@@ -157,3 +157,74 @@ export type FotoQrQuery = z.infer<typeof fotoQrQuerySchema>;
 
 /** Params con el id de la foto (cualquier texto: uno que no es UUID es un 404). */
 export const fotoParamsSchema = z.object({ fotoId: z.string() });
+
+/* ------------------------------- Fase 3: moderación y ZIP ------------------------------- */
+
+export const ADMIN_PAGE_DEFAULT = 50;
+export const ADMIN_PAGE_MAX = 100;
+export const ADMIN_LIMIT_MESSAGE = 'El límite tiene que ser un número entre 1 y 100.';
+export const ESTADO_MESSAGE = 'El estado tiene que ser todas, visibles u ocultas.';
+export const VISIBILITY_MESSAGE = 'Indicá si la foto va oculta (true) o visible (false).';
+export const ESTADOS_FOTO = ['todas', 'visibles', 'ocultas'] as const;
+export type EstadoFoto = (typeof ESTADOS_FOTO)[number];
+
+/** La foto para el Admin: la de siempre más si está oculta y el boleto del autor (`Ana Torres · #047`). */
+export const fotoAdminSchema = fotoSchema.extend({
+    oculta: z.boolean(),
+    ocultaEn: z.iso.datetime().nullable(),
+    autor: z.object({ nombre: z.string(), boleto: z.number().int().min(1) })
+});
+export type FotoAdmin = z.infer<typeof fotoAdminSchema>;
+
+export const fotoAdminDataSchema = z.object({ foto: fotoAdminSchema });
+export type FotoAdminData = z.infer<typeof fotoAdminDataSchema>;
+
+export const resumenFotosSchema = z.object({
+    total: z.number().int().min(0),
+    visibles: z.number().int().min(0),
+    ocultas: z.number().int().min(0)
+});
+export type ResumenFotos = z.infer<typeof resumenFotosSchema>;
+
+/** Params de las rutas del Admin de un evento. */
+export const eventoFotosParamsSchema = z.object({
+    eventoId: z.uuid({ message: 'El id del evento no es válido.' })
+});
+
+/** Query de GET /api/eventos/:eventoId/fotos */
+export const listarFotosAdminQuerySchema = z.object({
+    estado: z.enum(ESTADOS_FOTO, { message: ESTADO_MESSAGE }).default('todas'),
+    cursor: cursorSchema.optional(),
+    limite: z.coerce
+        .number({ message: ADMIN_LIMIT_MESSAGE })
+        .int({ message: ADMIN_LIMIT_MESSAGE })
+        .min(1, { message: ADMIN_LIMIT_MESSAGE })
+        .max(ADMIN_PAGE_MAX, { message: ADMIN_LIMIT_MESSAGE })
+        .default(ADMIN_PAGE_DEFAULT)
+});
+export type ListarFotosAdminQuery = z.output<typeof listarFotosAdminQuerySchema>;
+
+/** `data` de GET /api/eventos/:eventoId/fotos */
+export const listarFotosAdminDataSchema = z.object({
+    fotos: z.array(fotoAdminSchema),
+    siguienteCursor: z.string().nullable(),
+    resumen: resumenFotosSchema,
+    ultimoCambio: z.number().int().min(0)
+});
+export type ListarFotosAdminData = z.infer<typeof listarFotosAdminDataSchema>;
+
+/** Params de PUT /api/fotos/:fotoId/visibilidad */
+export const visibilidadParamsSchema = fotoIdParamsSchema;
+
+/** Body de PUT /api/fotos/:fotoId/visibilidad */
+export const visibilidadBodySchema = z.object(
+    { oculta: z.boolean({ message: VISIBILITY_MESSAGE }) },
+    { message: VISIBILITY_MESSAGE }
+);
+export type VisibilidadBody = z.infer<typeof visibilidadBodySchema>;
+
+/** Payloads (`data:`) del SSE del Admin: la foto con `FotoAdmin` y el `resumen` del evento. */
+export const adminEventoFotoSchema = z.object({ foto: fotoAdminSchema, resumen: resumenFotosSchema });
+export type AdminEventoFoto = z.infer<typeof adminEventoFotoSchema>;
+export const adminEventoIdSchema = z.object({ id: z.uuid(), resumen: resumenFotosSchema });
+export type AdminEventoId = z.infer<typeof adminEventoIdSchema>;

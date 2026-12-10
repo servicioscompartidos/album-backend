@@ -2447,3 +2447,212 @@ curl -H 'X-Device-Token: <token>' http://localhost:3000/api/fotos/<fotoId>
 curl -OJ "http://localhost:3000/api/fotos/<fotoId>/imagen?descargar=1"
 curl -o qr.svg "http://localhost:3000/api/fotos/<fotoId>/qr?formato=svg"
 ```
+
+## Feature 3, fase 3: moderación y ZIP
+
+Pantalla: **`/admin/eventos/:id/fotos`** (moderación: todas las fotos del evento, ocultar y volver a mostrar, eliminar, descargar el ZIP). Módulo: `photos`.
+
+### Reglas generales
+
+- **Todas las rutas son del Admin** (cookie `album_admin`, `requireAdmin`). Sin sesión válida: `401` `Sesión expirada` / `Tu sesión terminó. Iniciá sesión nuevamente.` (`data: null`). Se omite de las tablas de errores.
+- **Ocultar** no pide motivo y se puede deshacer; **eliminar** (`DELETE /api/fotos/:fotoId`, fase 1) es definitivo (fila y archivos). Las fotos **ocultas solo las ve el Admin**: ni su autor. Desaparecen del álbum, del detalle (`404`), de las vecinas, del `total` y de las imágenes públicas del participante. El ZIP lleva **solo las visibles**.
+- Los errores `400` de validación de `:eventoId` y `:fotoId` que no son UUID usan `Datos inválidos` con `path: "eventoId"` / `"fotoId"`.
+- `404` `Evento no encontrado` / `Puede que lo hayan eliminado. Actualizá la lista.` si el evento no existe (el mismo de `GET /api/eventos/:id`), en las rutas `/api/eventos/:eventoId/fotos...`.
+
+### Esquemas
+
+Copiados textual de `src/modules/photos/validators.ts` (sección "Fase 3"). `fotoSchema` es el de la fase 1.
+
+```ts
+export const ADMIN_PAGE_DEFAULT = 50;
+export const ADMIN_PAGE_MAX = 100;
+export const ADMIN_LIMIT_MESSAGE = 'El límite tiene que ser un número entre 1 y 100.';
+export const ESTADO_MESSAGE = 'El estado tiene que ser todas, visibles u ocultas.';
+export const VISIBILITY_MESSAGE = 'Indicá si la foto va oculta (true) o visible (false).';
+export const ESTADOS_FOTO = ['todas', 'visibles', 'ocultas'] as const;
+
+/** La foto para el Admin: la de siempre más si está oculta y el boleto del autor (`Ana Torres · #047`). */
+export const fotoAdminSchema = fotoSchema.extend({
+    oculta: z.boolean(),
+    ocultaEn: z.iso.datetime().nullable(),
+    autor: z.object({ nombre: z.string(), boleto: z.number().int().min(1) })
+});
+export const fotoAdminDataSchema = z.object({ foto: fotoAdminSchema });
+
+export const resumenFotosSchema = z.object({
+    total: z.number().int().min(0),
+    visibles: z.number().int().min(0),
+    ocultas: z.number().int().min(0)
+});
+
+/** Query de GET /api/eventos/:eventoId/fotos (el cursor es opaco, el mismo formato que el del álbum). */
+export const listarFotosAdminQuerySchema = z.object({
+    estado: z.enum(ESTADOS_FOTO, { message: ESTADO_MESSAGE }).default('todas'),
+    cursor: z.string() /* se decodifica y valida; inválido => 400 path "cursor" */.optional(),
+    limite: z.coerce.number().int().min(1).max(ADMIN_PAGE_MAX).default(ADMIN_PAGE_DEFAULT) /* mensaje: ADMIN_LIMIT_MESSAGE */
+});
+
+export const listarFotosAdminDataSchema = z.object({
+    fotos: z.array(fotoAdminSchema),
+    siguienteCursor: z.string().nullable(),
+    resumen: resumenFotosSchema,
+    ultimoCambio: z.number().int().min(0)
+});
+
+/** Body de PUT /api/fotos/:fotoId/visibilidad */
+export const visibilidadBodySchema = z.object({ oculta: z.boolean({ message: VISIBILITY_MESSAGE }) }, { message: VISIBILITY_MESSAGE });
+
+/** Payloads (`data:`) del SSE del Admin. */
+export const adminEventoFotoSchema = z.object({ foto: fotoAdminSchema, resumen: resumenFotosSchema });
+export const adminEventoIdSchema = z.object({ id: z.uuid(), resumen: resumenFotosSchema });
+```
+
+`autor.boleto` es el boleto de esa persona **en ese evento**: el frontend arma `Ana Torres · #047`. Solo el Admin recibe el boleto (las respuestas del participante siguen con `autor: { nombre }`).
+
+### `GET /api/eventos/:eventoId/fotos`
+
+Las fotos del evento, de la más reciente a la más vieja (`created_at desc, id desc`), con cursor (estable, igual que el del álbum). Query: `estado` (`todas` por defecto, `visibles` u `ocultas`), `cursor` (omitirlo en la primera página) y `limite` (1 a 100, 50 por defecto).
+
+- `resumen` es del **evento completo** (no cambia con `estado` ni con la página): `total = visibles + ocultas`.
+- `ultimoCambio` se usa igual que en el álbum: el frontend abre el SSE del Admin con `Last-Event-ID: <ultimoCambio>` (ver abajo). Se lee antes de las fotos.
+
+`200` `Fotos del evento` / `Fotos del evento, visibles y ocultas.`:
+
+```json
+{
+  "statusCode": 200,
+  "title": "Fotos del evento",
+  "message": "Fotos del evento, visibles y ocultas.",
+  "success": true,
+  "data": {
+    "fotos": [
+      {
+        "id": "6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90",
+        "descripcion": "El brindis",
+        "ancho": 1920,
+        "alto": 1280,
+        "autor": { "nombre": "Ana Torres", "boleto": 47 },
+        "createdAt": "2026-12-20T20:15:42.123Z",
+        "urls": {
+          "imagen": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/imagen",
+          "miniatura": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/miniatura"
+        },
+        "oculta": true,
+        "ocultaEn": "2026-12-20T21:02:10.000Z"
+      }
+    ],
+    "siguienteCursor": "MjAyNi0xMi0yMCAyMDoxNTo0Mi4xMjM0NTYrMDB8NmYxZDNjNTItOGEwZS00YzU3LWIxZjQtMmQ5YTdlMWMzYjkw",
+    "resumen": { "total": 88, "visibles": 85, "ocultas": 3 },
+    "ultimoCambio": 412
+  }
+}
+```
+
+Evento sin fotos: `{ "fotos": [], "siguienteCursor": null, "resumen": { "total": 0, "visibles": 0, "ocultas": 0 }, "ultimoCambio": 0 }` (`ultimoCambio` puede ser un número mayor que 0: es opaco, ver la fase 2).
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `eventoId` que no es UUID, `estado` fuera de la lista (`path: "estado"`), `cursor` inválido (`path: "cursor"`, `El cursor no es válido.`), `limite` fuera de 1 a 100 (`path: "limite"`). | `[{ path, message }]` |
+| 404 | `Evento no encontrado` | `Puede que lo hayan eliminado. Actualizá la lista.` | El evento no existe. | `null` |
+
+### `PUT /api/fotos/:fotoId/visibilidad`
+
+Body `{ "oculta": true | false }` (obligatorio y booleano). **Ocultar** pone `hidden_at` y publica `foto-oculta`; **mostrar** lo quita y publica `foto-visible`. Los dos cambios (la foto y el registro del cambio) van en la misma transacción. **Idempotente:** repetir el mismo estado no cambia nada, no publica nada y responde igual.
+
+`200` `Foto oculta` / `La foto ya no se ve en el álbum.` (oculta) o `Foto visible` / `La foto vuelve a verse en el álbum.` (mostrar), `data: { foto: FotoAdmin }`:
+
+```json
+{
+  "statusCode": 200,
+  "title": "Foto oculta",
+  "message": "La foto ya no se ve en el álbum.",
+  "success": true,
+  "data": {
+    "foto": {
+      "id": "6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90",
+      "descripcion": "El brindis",
+      "ancho": 1920,
+      "alto": 1280,
+      "autor": { "nombre": "Ana Torres", "boleto": 47 },
+      "createdAt": "2026-12-20T20:15:42.123Z",
+      "urls": {
+        "imagen": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/imagen",
+        "miniatura": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/miniatura"
+      },
+      "oculta": true,
+      "ocultaEn": "2026-12-20T21:02:10.000Z"
+    }
+  }
+}
+```
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `fotoId` que no es UUID (`path: "fotoId"`), o `oculta` ausente o que no es booleano (`path: "oculta"`). | `[{ path, message }]` |
+| 404 | `Foto no encontrada` | `Puede que la hayan eliminado.` | La foto no existe. | `null` |
+
+### Imágenes ocultas para el Admin
+
+`GET /api/fotos/:fotoId/imagen`, `/miniatura` y `/qr` (fases 1 y 2) siguen dando `404` `Foto no encontrada` **al público** cuando la foto está oculta. **Con la cookie del Admin responden `200`** (para la pantalla de moderación), y esa respuesta lleva `Cache-Control: private, no-store` (así una foto que se vuelve a ocultar o a mostrar no queda en la caché del navegador). Las fotos visibles se sirven igual que antes (también con la cookie).
+
+### `GET /api/eventos/:eventoId/fotos/eventos` (SSE, Admin)
+
+El mismo canal que el del participante (`GET /api/album/:slug/eventos`, fase 2: mismo formato de eventos, `retry: 3000`, ping, `id:` = id del registro de cambios, `reset`), pero para el Admin y con **`FotoAdmin`** en los payloads. Autenticación: **la cookie** (`EventSource` la manda sola, igual que el `Last-Event-ID` al reconectar; también vale `?desde=<n>`; el header manda). Los errores (`401`, `404`, `400` de `desde` o `eventoId`) llegan en JSON antes del stream.
+
+| `event:` | `data` | Cuándo |
+|---|---|---|
+| `foto-nueva` | `{ foto: FotoAdmin, resumen }` | Se subió una foto. |
+| `foto-actualizada` | `{ foto: FotoAdmin, resumen }` | El autor cambió la descripción. |
+| `foto-oculta` | `{ foto: FotoAdmin, resumen }` | Se ocultó (desde cualquier pestaña): `foto.oculta` es `true`. |
+| `foto-visible` | `{ foto: FotoAdmin, resumen }` | Se volvió a mostrar: `foto.oculta` es `false`. |
+| `foto-eliminada` | `{ id, resumen }` | Se eliminó. |
+| `reset` | `{ ultimoCambio }` | Igual que en la fase 2: volver a cargar la lista desde cero. |
+
+Diferencias con el canal del participante: el Admin **no** recibe `total` sino `resumen` (`{ total, visibles, ocultas }` del evento **al armar el evento**, no el de cuando ocurrió el cambio original), y recibe también `foto-oculta` con la foto completa. En un reenvío, un `foto-nueva`, `foto-actualizada`, `foto-oculta` o `foto-visible` de una foto que ya no existe se omite (el `foto-eliminada` posterior la saca igual).
+
+```
+event: foto-oculta
+id: 421
+data: {"foto":{"id":"6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90","descripcion":null,"ancho":1920,"alto":1280,"autor":{"nombre":"Ana Torres","boleto":47},"createdAt":"2026-12-20T20:15:42.123Z","urls":{"imagen":"/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/imagen","miniatura":"/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/miniatura"},"oculta":true,"ocultaEn":"2026-12-20T21:02:10.000Z"},"resumen":{"total":88,"visibles":84,"ocultas":4}}
+
+event: foto-eliminada
+id: 422
+data: {"id":"6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90","resumen":{"total":87,"visibles":84,"ocultas":3}}
+```
+
+Los cambios que hace el Admin (ocultar, mostrar, eliminar) llegan por este canal a **todas sus pestañas** y por el del participante a los participantes: `foto-oculta` `{ id, total }` y `foto-visible` `{ foto, total }` (fase 2).
+
+### `GET /api/eventos/:eventoId/fotos/zip`
+
+Descarga el álbum en un **ZIP en streaming**, con las fotos **visibles en el momento de pedirlo**, de la más vieja a la más nueva, **sin recomprimir** (método `store`: ya son JPEG). `Content-Type: application/zip`, `Content-Disposition: attachment; filename="<slug>-fotos.zip"`. El frontend lo descarga con un enlace (`<a href>`; la cookie viaja sola).
+
+Contenido:
+- **`fotos.csv`**: UTF-8 **con BOM** (para Excel), separado por comas, con una fila por foto y las columnas `archivo,autor,boleto,descripcion,subida,nota`. `subida` es ISO 8601 UTC. Los textos que empiezan con `=`, `+`, `-` o `@` llevan un apóstrofo delante (para que Excel no los tome por una fórmula).
+- **Una imagen por foto**, con el nombre `NNNN-<boleto con 3 dígitos>-<primeros 8 del id>.jpg`, por ejemplo `0001-047-5d0c3a58.jpg` (`NNNN` es la posición, de 0001 en adelante, para que ordenen bien).
+- Si el archivo de una foto falta en el disco, se **saltea**: no está en el ZIP, su fila del CSV queda con `nota` = `falta el archivo` y la descarga no se corta.
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | `eventoId` que no es UUID. | `[{ path, message }]` |
+| 404 | `Evento no encontrado` | `Puede que lo hayan eliminado. Actualizá la lista.` | El evento no existe. | `null` |
+| 409 | `No hay fotos para descargar` | `El álbum todavía no tiene fotos visibles.` | No hay fotos visibles (JSON, antes de empezar). | `null` |
+
+Si el cliente corta la descarga, el servidor aborta el ZIP y libera los archivos abiertos.
+
+### Datos de prueba y modo mocks
+
+- Cookie del Admin (login con `ADMIN_INITIAL_*`) y un evento con fotos (ver "Probar a mano" de la fase 1).
+- En mocks (MSW): los ejemplos de arriba, un stream del Admin que emita cada tipo de evento y un `reset`, y un ZIP mínimo.
+
+### Probar a mano
+
+```bash
+curl -i -c cookies.txt -H 'content-type: application/json' -d '{"username":"<ADMIN_INITIAL_USERNAME>","password":"<ADMIN_INITIAL_PASSWORD>"}' http://localhost:3000/api/auth/login
+E=http://localhost:3000/api/eventos/<eventoId>/fotos
+curl -b cookies.txt "$E?estado=ocultas&limite=50"
+curl -b cookies.txt -X PUT -H 'content-type: application/json' -d '{"oculta":true}' http://localhost:3000/api/fotos/<fotoId>/visibilidad
+curl -b cookies.txt -o oculta.jpg http://localhost:3000/api/fotos/<fotoId>/miniatura   # 200 solo con la cookie
+curl -N -b cookies.txt $E/eventos
+curl -N -b cookies.txt -H 'Last-Event-ID: <ultimoCambio>' $E/eventos
+curl -b cookies.txt -o fotos.zip $E/zip
+```

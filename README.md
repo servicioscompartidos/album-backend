@@ -184,3 +184,14 @@ curl -N -H 'X-Device-Token: <token>' -H 'Last-Event-ID: <ultimoCambio>' http://l
 ```
 
 Detalle en [`docs/api/contratos.md`](docs/api/contratos.md) ("Feature 3, fase 2: álbum en tiempo real").
+
+### Moderación y ZIP en local
+
+El Admin (cookie) ve todas las fotos de un evento con `GET /api/eventos/<eventoId>/fotos`, las oculta o muestra con `PUT /api/fotos/<fotoId>/visibilidad` (`{"oculta":true}`) y descarga las visibles en un ZIP en streaming con `GET /api/eventos/<eventoId>/fotos/zip` (`fotos.csv` con BOM más una imagen por foto). Los cambios llegan en vivo por `GET /api/eventos/<eventoId>/fotos/eventos` (SSE con la cookie, igual que el del participante pero con `FotoAdmin`).
+
+```bash
+curl -N -b cookies.txt http://localhost:3000/api/eventos/<eventoId>/fotos/eventos
+curl -b cookies.txt -o fotos.zip http://localhost:3000/api/eventos/<eventoId>/fotos/zip
+```
+
+Detalle en [`docs/api/contratos.md`](docs/api/contratos.md) ("Feature 3, fase 3: moderación y ZIP").

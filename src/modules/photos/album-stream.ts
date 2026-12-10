@@ -1,6 +1,6 @@
 import type { Response } from 'express';
 import { openSse, type SseStream } from '../../shared/http/sse.js';
-import { loadReplay, subscribeAlbum, type AlbumMessage, type Replay } from './album-changes.js';
+import { loadReplay, subscribeAlbum, type AlbumMessage, type Audience, type Replay } from './album-changes.js';
 
 /** Cuánto espera el cliente antes de reconectar (`retry:`). */
 export const STREAM_RETRY_MS = 3_000;
@@ -10,7 +10,12 @@ export const STREAM_RETRY_MS = 3_000;
  * Sin carreras: se suscribe **antes** de leer los cambios pendientes, los que lleguen mientras tanto se guardan
  * y se mandan después de los reenviados, y se descartan los repetidos por `id`.
  */
-export async function streamAlbum(res: Response, eventId: string, lastId: number | undefined): Promise<void> {
+export async function streamAlbum(
+    res: Response,
+    eventId: string,
+    lastId: number | undefined,
+    audience: Audience = 'participante'
+): Promise<void> {
     let replaying = lastId !== undefined;
     let clientGone = false;
     const buffer: AlbumMessage[] = [];
@@ -22,17 +27,21 @@ export async function streamAlbum(res: Response, eventId: string, lastId: number
         sent.add(message.id);
         stream?.send(message.event, message.data, message.id);
     };
-    const unsubscribe = subscribeAlbum(eventId, (message) => {
-        if (replaying) buffer.push(message);
-        else emit(message);
-    });
+    const unsubscribe = subscribeAlbum(
+        eventId,
+        (message) => {
+            if (replaying) buffer.push(message);
+            else emit(message);
+        },
+        audience
+    );
     res.once('close', () => {
         clientGone = true;
         unsubscribe();
     });
 
     try {
-        const replay: Replay | null = lastId === undefined ? null : await loadReplay(eventId, lastId);
+        const replay: Replay | null = lastId === undefined ? null : await loadReplay(eventId, lastId, audience);
         if (clientGone) {
             unsubscribe();
             return;

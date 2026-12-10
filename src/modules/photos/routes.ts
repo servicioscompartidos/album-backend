@@ -13,8 +13,10 @@ import { validationError } from '../../shared/http/errors.js';
 import { send } from '../../shared/http/send.js';
 import { validate } from '../../shared/http/validate.js';
 import {
+    isAdminRequest,
     participantNotFound,
     requireAdmin,
+    requireEvent,
     requireParticipant,
     renderQr,
     resolveEventEntry,
@@ -22,15 +24,19 @@ import {
     type Participante
 } from '../core/index.js';
 import { streamAlbum } from './album-stream.js';
+import { planZip, streamZip } from './zip.js';
 import { UnsupportedImageError } from './image-processing.js';
-import { findVisiblePhoto } from './repository.js';
+import { findAnyPhoto } from './repository.js';
+import type { PhotoRow } from './schema.js';
 import {
     detalleFoto,
+    cambiarVisibilidad,
     editarDescripcion,
     eliminarFoto,
     getAlbumConfig,
     isUuid,
     listarFotos,
+    listarFotosAdmin,
     nombreDeDescarga,
     photoNotFound,
     subirFoto
@@ -41,6 +47,10 @@ import {
     MAX_PHOTO_BYTES,
     PHOTO_FILE_MESSAGE,
     albumStreamQuerySchema,
+    eventoFotosParamsSchema,
+    listarFotosAdminQuerySchema,
+    visibilidadBodySchema,
+    visibilidadParamsSchema,
     editarFotoBodySchema,
     fotoIdParamsSchema,
     fotoParamsSchema,
@@ -49,6 +59,8 @@ import {
     subirFotoBodySchema,
     type AlbumConfigData,
     type DetalleFotoData,
+    type FotoAdminData,
+    type ListarFotosAdminData,
     type FotoData,
     type ListarFotosData
 } from './validators.js';
@@ -111,12 +123,25 @@ const uploadBodySchema = subirFotoBodySchema.extend({
     foto: z.instanceof(Buffer, { message: PHOTO_FILE_MESSAGE })
 });
 
-/** Envía un archivo JPEG de la foto visible: 404 JSON si no existe, está oculta o falta el archivo. */
+/**
+ * La foto que se puede servir a este request: las visibles son públicas por id; una oculta solo la sirve el Admin
+ * (con `Cache-Control: private, no-store`). `null` si no existe, o está oculta y no es el Admin.
+ */
+async function findServablePhoto(req: Request, fotoId: string): Promise<{ photo: PhotoRow; cache: string } | null> {
+    if (!isUuid(fotoId)) return null;
+    const photo = await findAnyPhoto(fotoId);
+    if (photo === null) return null;
+    if (photo.hiddenAt === null) return { photo, cache: 'private, max-age=3600' };
+    return isAdminRequest(req) ? { photo, cache: 'private, no-store' } : null;
+}
+
+/** Envía un archivo JPEG de la foto: 404 JSON si no existe, está oculta (y no es el Admin) o falta el archivo. */
 async function sendImage(req: Request, res: Response, next: NextFunction, kind: 'imagen' | 'miniatura'): Promise<void> {
     try {
         const fotoId = String(req.params['fotoId']);
-        const photo = isUuid(fotoId) ? await findVisiblePhoto(fotoId) : null;
-        if (photo === null) throw photoNotFound();
+        const servable = await findServablePhoto(req, fotoId);
+        if (servable === null) throw photoNotFound();
+        const { photo, cache } = servable;
 
         const file = absolutePath(kind === 'imagen' ? photo.imagePath : photo.thumbPath);
         const info = await stat(file).catch(() => null);
@@ -125,7 +150,7 @@ async function sendImage(req: Request, res: Response, next: NextFunction, kind: 
         res.status(200).set({
             'Content-Type': 'image/jpeg',
             'Content-Length': String(info.size),
-            'Cache-Control': 'private, max-age=3600',
+            'Cache-Control': cache,
             'X-Content-Type-Options': 'nosniff'
         });
         if (kind === 'imagen' && req.query['descargar'] === '1') {
@@ -305,20 +330,20 @@ export function createPhotosRouter(): Router {
         );
     });
 
-    /** GET /api/fotos/:fotoId/qr — QR de la página de la foto (público por id; una oculta da 404). */
+    /** GET /api/fotos/:fotoId/qr — QR de la página de la foto (público por id; una oculta da 404, salvo para el Admin). */
     router.get(
         '/fotos/:fotoId/qr',
         validate({ params: fotoParamsSchema, query: fotoQrQuerySchema }),
         async (req, res) => {
-            const fotoId = String(req.params['fotoId']);
-            const photo = isUuid(fotoId) ? await findVisiblePhoto(fotoId) : null;
-            if (photo === null) throw photoNotFound();
+            const servable = await findServablePhoto(req, String(req.params['fotoId']));
+            if (servable === null) throw photoNotFound();
+            const { photo, cache } = servable;
             const url = `${env.PUBLIC_BASE_URL.replace(/\/+$/, '')}/f/${photo.id}`;
             res.status(200)
                 .set({
                     'Content-Type': req.query.formato === 'svg' ? 'image/svg+xml' : 'image/png',
                     'Content-Disposition': 'inline',
-                    'Cache-Control': 'private, max-age=3600',
+                    'Cache-Control': cache,
                     'X-Content-Type-Options': 'nosniff'
                 })
                 .send(await renderQr(url, req.query.formato));
@@ -328,6 +353,76 @@ export function createPhotosRouter(): Router {
     /** GET /api/fotos/:fotoId/imagen y /miniatura — públicos por id (un `<img>` no manda el token). */
     router.get('/fotos/:fotoId/imagen', (req, res, next) => void sendImage(req, res, next, 'imagen'));
     router.get('/fotos/:fotoId/miniatura', (req, res, next) => void sendImage(req, res, next, 'miniatura'));
+
+    /** PUT /api/fotos/:fotoId/visibilidad — oculta o muestra una foto y publica el cambio (Admin). */
+    router.put(
+        '/fotos/:fotoId/visibilidad',
+        requireAdmin,
+        validate({ params: visibilidadParamsSchema, body: visibilidadBodySchema }),
+        async (req, res) => {
+            const foto = await cambiarVisibilidad(req.params.fotoId, req.body.oculta);
+            send(
+                res,
+                new ApiResponse<FotoAdminData>({
+                    statusCode: 200,
+                    title: req.body.oculta ? 'Foto oculta' : 'Foto visible',
+                    message: req.body.oculta
+                        ? 'La foto ya no se ve en el álbum.'
+                        : 'La foto vuelve a verse en el álbum.',
+                    data: { foto }
+                })
+            );
+        }
+    );
+
+    /** GET /api/eventos/:eventoId/fotos — todas las fotos del evento para el Admin, con cursor. */
+    router.get(
+        '/eventos/:eventoId/fotos',
+        requireAdmin,
+        validate({ params: eventoFotosParamsSchema }),
+        validateQuery(listarFotosAdminQuerySchema),
+        async (req, res) => {
+            const data = await listarFotosAdmin(req.params.eventoId, parsedQuery(req, listarFotosAdminQuerySchema));
+            send(
+                res,
+                new ApiResponse<ListarFotosAdminData>({
+                    statusCode: 200,
+                    title: 'Fotos del evento',
+                    message: 'Fotos del evento, visibles y ocultas.',
+                    data
+                })
+            );
+        }
+    );
+
+    /** GET /api/eventos/:eventoId/fotos/eventos — SSE del Admin (cookie): los cambios con `FotoAdmin`. */
+    router.get(
+        '/eventos/:eventoId/fotos/eventos',
+        requireAdmin,
+        validate({ params: eventoFotosParamsSchema }),
+        validateQuery(albumStreamQuerySchema),
+        async (req, res) => {
+            await requireEvent(req.params.eventoId);
+            const header = req.get('last-event-id')?.trim();
+            const fromHeader = header !== undefined && /^\d{1,15}$/.test(header) ? Number(header) : undefined;
+            await streamAlbum(
+                res,
+                req.params.eventoId,
+                fromHeader ?? parsedQuery(req, albumStreamQuerySchema).desde,
+                'admin'
+            );
+        }
+    );
+
+    /** GET /api/eventos/:eventoId/fotos/zip — el álbum (solo visibles) en un ZIP en streaming. */
+    router.get(
+        '/eventos/:eventoId/fotos/zip',
+        requireAdmin,
+        validate({ params: eventoFotosParamsSchema }),
+        async (req, res) => {
+            await streamZip(res, await planZip(req.params.eventoId));
+        }
+    );
 
     /** DELETE /api/fotos/:fotoId — borra la foto y sus archivos (Admin). */
     router.delete('/fotos/:fotoId', requireAdmin, validate({ params: fotoIdParamsSchema }), async (req, res) => {
