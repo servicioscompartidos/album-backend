@@ -128,6 +128,16 @@ export async function listAllVisibleAscending(eventId: string): Promise<PhotoRow
         .orderBy(asc(photos.createdAt), asc(photos.id));
 }
 
+/** Las `limit` fotos visibles más recientes del evento (de la más nueva a la más vieja; la presentación las invierte). */
+export async function listRecentVisible(eventId: string, limit: number): Promise<PhotoRow[]> {
+    return db
+        .select()
+        .from(photos)
+        .where(and(eq(photos.eventId, eventId), isNull(photos.hiddenAt)))
+        .orderBy(desc(photos.createdAt), desc(photos.id))
+        .limit(limit);
+}
+
 /**
  * Oculta (`hidden = true`) o muestra la foto. Devuelve la foto solo si **cambió** (repetir el mismo estado no
  * toca nada); `null` si ya estaba así o no existe.

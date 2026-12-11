@@ -22,6 +22,7 @@ import {
     findPhotoInEvent,
     insertPhoto,
     listPhotos,
+    listRecentVisible,
     setPhotoHidden,
     updatePhotoDescription
 } from './repository.js';
@@ -30,6 +31,7 @@ import type { PhotoRow } from './schema.js';
 import { photoPaths, removeFiles, writeFileAtomic } from './storage.js';
 import {
     MAX_MB_PER_PHOTO,
+    PRESENTATION_MAX_PHOTOS,
     PHOTO_FORMATS,
     encodeCursor,
     type AlbumConfigData,
@@ -38,6 +40,7 @@ import {
     type ListarFotosAdminData,
     type ListarFotosAdminQuery,
     type Foto,
+    type PresentacionData,
     type ListarFotosData,
     type ListarFotosQuery
 } from './validators.js';
@@ -216,6 +219,37 @@ export async function detalleFoto(contactId: string, fotoId: string): Promise<De
 export async function nombreDeDescarga(photo: PhotoRow): Promise<string | null> {
     const slug = await getEventSlug(photo.eventId);
     return slug === null ? null : `${slug}-${photo.id.slice(0, 8)}.jpg`;
+}
+
+/* ------------------------------- Presentación ------------------------------- */
+
+/**
+ * Todas las fotos visibles del evento, de la más vieja a la más nueva, con un tope (`max`, 2000): si hay más salen las
+ * más recientes y `recortada` es `true`. El `ultimoCambio` se lee **antes** que las fotos (sin hueco con el canal).
+ */
+export async function getPresentation(
+    eventId: string,
+    evento: PresentacionData['evento'],
+    max: number = PRESENTATION_MAX_PHOTOS
+): Promise<PresentacionData> {
+    const ultimoCambio = await getLastChangeId(eventId);
+    const rows = await listRecentVisible(eventId, max + 1);
+    const recortada = rows.length > max;
+    const ascending = rows.slice(0, max).reverse();
+    const fotos = await toFotos(ascending);
+    return { evento, fotos, total: fotos.length, recortada, ultimoCambio };
+}
+
+/** La presentación para el Admin: 404 si el evento no existe. */
+export async function presentacionAdmin(eventoId: string): Promise<PresentacionData> {
+    const evento = await requireEvent(eventoId);
+    return getPresentation(evento.id, { slug: evento.slug, name: evento.name, eventDate: evento.eventDate });
+}
+
+/** La presentación para el participante de la lista (la entrada ya la resolvió la ruta). */
+export async function presentacionParticipante(entry: EventEntry): Promise<PresentacionData> {
+    const { slug, name, eventDate } = entry.evento;
+    return getPresentation(entry.eventId, { slug, name, eventDate });
 }
 
 /* ------------------------------- Moderación (Admin) ------------------------------- */

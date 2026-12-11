@@ -136,9 +136,9 @@ export async function generarQr(id: string, formato: 'png' | 'svg'): Promise<{ b
     return { body: await renderQr(eventUrl(row.slug), formato), slug: row.slug };
 }
 
-/** El evento (id, slug y nombre) o el 404 `Evento no encontrado` de siempre: lo usan las rutas del Admin de otros módulos. */
-export async function requireEvent(id: string): Promise<{ id: string; slug: string; name: string }> {
+/** El evento (id, slug, nombre y fecha) o el 404 `Evento no encontrado` de siempre: lo usan las rutas del Admin de otros módulos. */
+export async function requireEvent(id: string): Promise<{ id: string; slug: string; name: string; eventDate: string }> {
     const row = await findEventById(id);
     if (row === null) throw eventNotFound();
-    return { id: row.id, slug: row.slug, name: row.name };
+    return { id: row.id, slug: row.slug, name: row.name, eventDate: row.eventDate };
 }

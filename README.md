@@ -197,3 +197,14 @@ curl -b cookies.txt -o fotos.zip http://localhost:3000/api/eventos/<eventoId>/fo
 ```
 
 Detalle en [`docs/api/contratos.md`](docs/api/contratos.md) ("Feature 3, fase 3: moderación y ZIP").
+
+### Presentación en local
+
+Todas las fotos visibles, de la más vieja a la más nueva (tope de 2000, las más recientes), con `GET /api/album/<slug>/presentacion` (participante, `X-Device-Token`) o `GET /api/eventos/<eventoId>/presentacion` (Admin, cookie). Se mantiene en vivo con los SSE existentes abiertos desde `ultimoCambio` (`?desde=<ultimoCambio>`).
+
+```bash
+curl -H 'X-Device-Token: <token>' http://localhost:3000/api/album/<slug>/presentacion
+curl -b cookies.txt http://localhost:3000/api/eventos/<eventoId>/presentacion
+```
+
+Detalle en [`docs/api/contratos.md`](docs/api/contratos.md) ("Feature 3, fase 4: presentación").

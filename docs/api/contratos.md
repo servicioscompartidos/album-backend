@@ -2656,3 +2656,126 @@ curl -N -b cookies.txt $E/eventos
 curl -N -b cookies.txt -H 'Last-Event-ID: <ultimoCambio>' $E/eventos
 curl -b cookies.txt -o fotos.zip $E/zip
 ```
+
+
+## Feature 3, fase 4: presentación
+
+Pantalla: **la presentación** (slideshow a pantalla completa de las fotos del evento, para proyectar). Módulo: `photos`. **No hay canal nuevo**: el tiempo real usa los SSE de la fase 2 (participante) y de la fase 3 (Admin).
+
+### Reglas generales
+
+- **Dos puertas al mismo dato:**
+  - **Participante** en la lista del evento: `GET /api/album/:slug/presentacion` (header `X-Device-Token`). Comparte los `401` / `404` / `403` de `GET /api/album/:slug/fotos` (`Registro no encontrado`, `Evento no disponible`, `No estás en la lista`), siempre en JSON.
+  - **Admin**: `GET /api/eventos/:eventoId/presentacion` (cookie `album_admin`, `requireAdmin`). La computadora que proyecta **no** necesita estar registrada como participante. Sin sesión válida: `401` `Sesión expirada` (se omite de la tabla). `eventoId` que no es UUID: `400` `Datos inválidos` con `path: "eventoId"`.
+- **Solo fotos visibles**, también para el Admin (las ocultas y las eliminadas no salen). Con la descripción y el nombre del autor (`autor.nombre`, nunca el boleto ni la identidad).
+- **Orden:** de la **más vieja a la más nueva** (`created_at asc, id asc`), al revés que el álbum.
+- **Sin paginación, con tope de seguridad de 2000 fotos.** Si el evento tiene más de 2000 visibles, se devuelven las **2000 más recientes** (igual en orden ascendente) y `recortada: true`; si no, `recortada: false`. `total` es siempre `fotos.length` (lo que viene en la respuesta, no el total del evento).
+- **`ultimoCambio`** se lee **antes** que las fotos (igual que `GET /api/album/:slug/fotos`): abrir el stream desde ahí no deja hueco. Puede llegar por SSE una foto que ya viene en la lista: se descarta por `id`.
+- La forma `Foto` es la de la fase 1 (`id`, `descripcion`, `ancho`, `alto`, `autor: { nombre }`, `createdAt`, `urls: { imagen, miniatura }`). Las `urls` son relativas y las imágenes visibles son públicas por id.
+
+### Esquemas
+
+De `src/modules/photos/validators.ts` (sección "Fase 4"). `fotoSchema` es el de la fase 1; el param del Admin es `eventoFotosParamsSchema` (fase 3).
+
+```ts
+export const PRESENTATION_MAX_PHOTOS = 2000;
+
+export const presentacionDataSchema = z.object({
+    evento: z.object({ slug: z.string(), name: z.string(), eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
+    fotos: z.array(fotoSchema),
+    total: z.number().int().min(0),
+    recortada: z.boolean(),
+    ultimoCambio: z.number().int().min(0)
+});
+```
+
+### `GET /api/album/:slug/presentacion` y `GET /api/eventos/:eventoId/presentacion`
+
+Sin query ni body. Misma respuesta en las dos. `200` `Presentación` / `Fotos del evento para la presentación.`:
+
+```json
+{
+  "statusCode": 200,
+  "title": "Presentación",
+  "message": "Fotos del evento para la presentación.",
+  "success": true,
+  "data": {
+    "evento": { "slug": "fiesta-de-fin-de-ano-2026", "name": "Fiesta de Fin de Año 2026", "eventDate": "2026-12-20" },
+    "fotos": [
+      {
+        "id": "0c9e1a7e-52b4-4f0e-8d36-7a1b2c3d4e5f",
+        "descripcion": null,
+        "ancho": 1280,
+        "alto": 1920,
+        "autor": { "nombre": "Luis Gómez" },
+        "createdAt": "2026-12-20T20:01:10.001Z",
+        "urls": {
+          "imagen": "/api/fotos/0c9e1a7e-52b4-4f0e-8d36-7a1b2c3d4e5f/imagen",
+          "miniatura": "/api/fotos/0c9e1a7e-52b4-4f0e-8d36-7a1b2c3d4e5f/miniatura"
+        }
+      },
+      {
+        "id": "6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90",
+        "descripcion": "El brindis",
+        "ancho": 1920,
+        "alto": 1280,
+        "autor": { "nombre": "Ana Pérez" },
+        "createdAt": "2026-12-20T20:15:42.123Z",
+        "urls": {
+          "imagen": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/imagen",
+          "miniatura": "/api/fotos/6f1d3c52-8a0e-4c57-b1f4-2d9a7e1c3b90/miniatura"
+        }
+      }
+    ],
+    "total": 2,
+    "recortada": false,
+    "ultimoCambio": 418
+  }
+}
+```
+
+Un evento sin fotos visibles devuelve `fotos: []`, `total: 0`, `recortada: false` (el frontend muestra el estado vacío y queda a la espera de `foto-nueva`).
+
+| Status | `title` | `message` | Cuándo | `data` |
+|---|---|---|---|---|
+| 400 | `Datos inválidos` | `Revisa los campos marcados.` | Solo Admin: `eventoId` que no es UUID (`path: "eventoId"`). | `[{ path, message }]` |
+| 401 | `Registro no encontrado` | `Registrate para continuar.` | Solo participante: sin header, token inventado o persona borrada. | `null` |
+| 403 | `No estás en la lista` | `Tu identidad no está en la lista de este evento. Hablá con el organizador.` | Solo participante: existe el evento pero no está en su lista. | `null` |
+| 404 | `Evento no disponible` | `Este evento ya no está disponible.` | Solo participante: el slug no existe o es inválido. | `null` |
+| 404 | `Evento no encontrado` | `Puede que lo hayan eliminado. Actualizá la lista.` | Solo Admin: el evento no existe. | `null` |
+
+### Cómo se mantiene en vivo (sin endpoints nuevos)
+
+1. Cargar la presentación y guardar `ultimoCambio`.
+2. Abrir el SSE **desde ahí**:
+   - participante: `GET /api/album/:slug/eventos?desde=<ultimoCambio>` (header `X-Device-Token`; leer con `fetch` en streaming), o `Last-Event-ID: <ultimoCambio>`;
+   - Admin: `GET /api/eventos/:eventoId/fotos/eventos?desde=<ultimoCambio>` (cookie; `EventSource` sirve).
+   El formato, el `retry`, el ping y la reconexión con `Last-Event-ID` son los de las fases 2 y 3.
+3. Qué hace la presentación con cada evento. El `foto` del canal del Admin es `FotoAdmin` (trae campos extra: usar solo los de `Foto` y **ignorar `oculta`/`ocultaEn`/boleto**, no mostrarlos):
+
+| `event:` | Qué hace la presentación |
+|---|---|
+| `foto-nueva` | **Agrega** la foto al final (es la más nueva). Si el `id` ya está, la ignora. |
+| `foto-visible` | **Agrega** la foto (se volvió a mostrar). Ya no es necesariamente la más nueva: **insertarla ordenada** por `createdAt` y `id` (si el `id` ya está, ignorarla). |
+| `foto-actualizada` | **Cambia la descripción** de la foto con ese `id` (si no la tiene, la ignora). |
+| `foto-oculta` | **Quita** la foto con ese `id` (en el canal del Admin viene `foto`: usar `foto.id`; en el del participante, `id`). |
+| `foto-eliminada` | **Quita** la foto con ese `id` (`id` en los dos canales). |
+| `reset` | **Recarga la presentación** (vuelve al paso 1 con el nuevo `ultimoCambio` y reabre el stream). |
+
+Si la lista llegó `recortada: true`, las fotos más viejas que no entraron simplemente no están; las nuevas se siguen agregando (la lista puede crecer pasado el tope hasta el próximo `reset` o recarga).
+
+### Datos de prueba y modo mocks
+
+- Participante: un token de alguien en la lista del evento con fotos subidas (ver "Probar a mano" de las fases 1 y 2). Admin: la cookie del login.
+- En mocks (MSW): el ejemplo de arriba para las dos rutas, el estado vacío, `recortada: true`, y los errores; para el stream, los handlers de las fases 2 y 3.
+
+### Probar a mano
+
+```bash
+curl -H 'X-Device-Token: <token>' http://localhost:3000/api/album/<slug>/presentacion
+curl -i -c cookies.txt -H 'content-type: application/json' -d '{"username":"<ADMIN_INITIAL_USERNAME>","password":"<ADMIN_INITIAL_PASSWORD>"}' http://localhost:3000/api/auth/login
+curl -b cookies.txt http://localhost:3000/api/eventos/<eventoId>/presentacion
+# En vivo, desde el ultimoCambio recibido:
+curl -N -H 'X-Device-Token: <token>' "http://localhost:3000/api/album/<slug>/eventos?desde=<ultimoCambio>"
+curl -N -b cookies.txt "http://localhost:3000/api/eventos/<eventoId>/fotos/eventos?desde=<ultimoCambio>"
+```

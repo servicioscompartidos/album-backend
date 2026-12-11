@@ -39,6 +39,8 @@ import {
     listarFotosAdmin,
     nombreDeDescarga,
     photoNotFound,
+    presentacionAdmin,
+    presentacionParticipante,
     subirFoto
 } from './service.js';
 import { absolutePath } from './storage.js';
@@ -62,7 +64,8 @@ import {
     type FotoAdminData,
     type ListarFotosAdminData,
     type FotoData,
-    type ListarFotosData
+    type ListarFotosData,
+    type PresentacionData
 } from './validators.js';
 
 /** Subidas permitidas por teléfono (por el hash del token, no por IP) dentro de la ventana. */
@@ -297,6 +300,39 @@ export function createPhotosRouter(): Router {
                     statusCode: 200,
                     title: 'Fotos del álbum',
                     message: 'Fotos del evento, de la más reciente a la más vieja.',
+                    data
+                })
+            );
+        }
+    );
+
+    /** GET /api/album/:slug/presentacion — todas las fotos visibles, de la más vieja a la más nueva (participante). */
+    router.get('/album/:slug/presentacion', requireParticipant, resolveEntry, async (_req, res) => {
+        const data = await presentacionParticipante(entryOf(res));
+        send(
+            res,
+            new ApiResponse<PresentacionData>({
+                statusCode: 200,
+                title: 'Presentación',
+                message: 'Fotos del evento para la presentación.',
+                data
+            })
+        );
+    });
+
+    /** GET /api/eventos/:eventoId/presentacion — la misma respuesta para el Admin (sin registrar la computadora). */
+    router.get(
+        '/eventos/:eventoId/presentacion',
+        requireAdmin,
+        validate({ params: eventoFotosParamsSchema }),
+        async (req, res) => {
+            const data = await presentacionAdmin(req.params.eventoId);
+            send(
+                res,
+                new ApiResponse<PresentacionData>({
+                    statusCode: 200,
+                    title: 'Presentación',
+                    message: 'Fotos del evento para la presentación.',
                     data
                 })
             );

@@ -228,3 +228,18 @@ export const adminEventoFotoSchema = z.object({ foto: fotoAdminSchema, resumen: 
 export type AdminEventoFoto = z.infer<typeof adminEventoFotoSchema>;
 export const adminEventoIdSchema = z.object({ id: z.uuid(), resumen: resumenFotosSchema });
 export type AdminEventoId = z.infer<typeof adminEventoIdSchema>;
+
+/* ------------------------------- Fase 4: presentación ------------------------------- */
+
+/** Tope de fotos de la presentación: si hay más, salen las más recientes y `recortada` es `true`. */
+export const PRESENTATION_MAX_PHOTOS = 2000;
+
+/** `data` de GET /api/album/:slug/presentacion y GET /api/eventos/:eventoId/presentacion */
+export const presentacionDataSchema = z.object({
+    evento: z.object({ slug: z.string(), name: z.string(), eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
+    fotos: z.array(fotoSchema),
+    total: z.number().int().min(0),
+    recortada: z.boolean(),
+    ultimoCambio: z.number().int().min(0)
+});
+export type PresentacionData = z.infer<typeof presentacionDataSchema>;
