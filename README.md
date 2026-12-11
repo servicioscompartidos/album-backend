@@ -47,6 +47,8 @@ docker compose down        # detener (los datos quedan en el volumen)
 docker compose down -v     # detener y borrar los datos (la próxima vez se recrean las dos bases)
 ```
 
+**pgAdmin (solo local):** el mismo compose levanta pgAdmin en <http://localhost:5050> (publicado solo en `127.0.0.1`), sin login y con el servidor **album (local)** ya cargado (`docker/pgadmin/servers.json`). La primera vez pide la clave de la base: `album` (marcá "Guardar contraseña"). Ve `album_dev` y `album_test`; **no** se conecta a producción.
+
 ### Variables de entorno (`.env`)
 
 Copiá `.env.example` a `.env`: cada variable está comentada. Se validan con zod al arrancar (`src/config/env.ts`); si alguna falta o es inválida, el proceso corta con un mensaje que nombra las variables con problemas. El `.env` no se commitea.
