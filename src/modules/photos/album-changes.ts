@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { db } from '../../db/client.js';
 import { logger } from '../../shared/logger.js';
 import {
@@ -27,6 +28,8 @@ import type {
  * Registro de cambios del álbum y su canal en vivo.
  * - `publishAlbumChange` es **la** función que publica: guarda el cambio en la misma transacción que la escritura y,
  *   después del commit, avisa a los suscriptores conectados del evento (pub/sub en memoria: hay una sola instancia).
+ * - Cada cambio guarda la foto exacta del evento en ese momento (`visible_count`, `hidden_count`): de ahí salen el
+ *   `total` y el `resumen` de los mensajes, también en los reenvíos.
  * - `loadReplay` arma lo que un cliente se perdió al reconectar (o un `reset`).
  */
 
@@ -102,10 +105,12 @@ export async function buildMessages(
     const rows = await findPhotosByIds([...new Set(withPhoto.map((c) => c.photoId))]);
     const visible = rows.filter((row) => row.hiddenAt === null);
     const fotos = new Map((await toFotos(visible)).map((foto) => [foto.id, foto]));
-    const total = await countVisiblePhotos(eventId);
+    // Solo los cambios viejos (sin foto del momento) se cuentan ahora.
+    const nowTotal = changes.some((c) => c.visibleCount === null) ? await countVisiblePhotos(eventId) : 0;
 
     const messages: AlbumMessage[] = [];
     for (const change of changes) {
+        const total = change.visibleCount ?? nowTotal;
         if (change.type === 'foto-oculta' || change.type === 'foto-eliminada') {
             messages.push({ id: change.id, event: change.type, data: { id: change.photoId, total } });
             continue;
@@ -116,14 +121,27 @@ export async function buildMessages(
     return messages;
 }
 
+/** El `resumen` guardado con el cambio (`null` si es un cambio anterior a que se guardara). */
+function snapshotResumen(change: AlbumChange): { total: number; visibles: number; ocultas: number } | null {
+    if (change.visibleCount === null || change.hiddenCount === null) return null;
+    return {
+        total: change.visibleCount + change.hiddenCount,
+        visibles: change.visibleCount,
+        ocultas: change.hiddenCount
+    };
+}
+
 async function buildAdminMessages(eventId: string, changes: AlbumChange[]): Promise<AlbumMessage[]> {
     const withPhoto = changes.filter((c) => c.type !== 'foto-eliminada');
     const rows = await findPhotosByIds([...new Set(withPhoto.map((c) => c.photoId))]);
     const fotos = new Map((await toFotosAdmin(rows)).map((foto) => [foto.id, foto]));
-    const resumen = await countPhotoSummary(eventId);
+    const nowResumen = changes.some((c) => c.visibleCount === null || c.hiddenCount === null)
+        ? await countPhotoSummary(eventId)
+        : null;
 
     const messages: AlbumMessage[] = [];
     for (const change of changes) {
+        const resumen = snapshotResumen(change) ?? nowResumen ?? (await countPhotoSummary(eventId));
         if (change.type === 'foto-eliminada') {
             messages.push({ id: change.id, event: change.type, data: { id: change.photoId, resumen } });
             continue;
@@ -171,6 +189,8 @@ export async function applyAndPublish<T>(
     apply: (tx: Tx) => Promise<{ publish: boolean; value: T }>
 ): Promise<{ change: AlbumChange | null; value: T }> {
     const { change, value } = await db.transaction(async (tx) => {
+        // Un cambio a la vez por evento: así la foto del momento de cada cambio es exacta y el orden de ids es el del commit.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${input.eventId}))`);
         const result = await apply(tx);
         const recorded = result.publish ? await insertChange(tx, input) : null;
         return { change: recorded, value: result.value };

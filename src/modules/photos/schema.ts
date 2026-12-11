@@ -63,6 +63,12 @@ export const albumChanges = pgTable(
             .references(() => events.id, { onDelete: 'cascade' }),
         type: albumChangeType('type').notNull(),
         photoId: uuid('photo_id').notNull(),
+        /**
+         * Foto exacta del evento al momento del cambio (calculada en la misma transacción): fotos visibles y ocultas.
+         * `null` en los cambios anteriores a esta columna: al armar el mensaje se cuentan en ese momento.
+         */
+        visibleCount: integer('visible_count'),
+        hiddenCount: integer('hidden_count'),
         createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
     },
     (table) => [

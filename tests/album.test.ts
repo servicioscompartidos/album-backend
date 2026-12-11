@@ -14,7 +14,12 @@ import { contacts, eventParticipants, events } from '../src/modules/core/schema.
 import { registerParticipante } from '../src/modules/core/service.js';
 import { SESSION_COOKIE_NAME, createSessionToken } from '../src/modules/core/session.js';
 import type { EventoData } from '../src/modules/core/validators.js';
-import { albumSubscriberCount, publishAlbumChange, purgeOldChanges } from '../src/modules/photos/album-changes.js';
+import {
+    albumSubscriberCount,
+    loadReplay,
+    publishAlbumChange,
+    purgeOldChanges
+} from '../src/modules/photos/album-changes.js';
 import { albumChanges, photos } from '../src/modules/photos/schema.js';
 import type { DetalleFotoData, Foto, FotoData, ListarFotosData } from '../src/modules/photos/validators.js';
 import { bodyOf } from './helpers.js';
@@ -512,6 +517,36 @@ describe('GET /api/album/:slug/eventos (SSE)', () => {
         } finally {
             stream.close();
         }
+    });
+
+    it('total y resumen son la foto del momento del cambio, aunque el estado cambie después (participante y Admin)', async () => {
+        const e = await newEvent();
+        const p = await persona(e);
+        const foto = await subirOk(p, e.slug);
+        const since = (await lastChangeIds(e.id)).at(-1) ?? 0;
+        await hide(foto.id);
+        await publishAlbumChange({ eventId: e.id, type: 'foto-oculta', photoId: foto.id });
+        await db.update(photos).set({ hiddenAt: null }).where(eq(photos.id, foto.id));
+        await publishAlbumChange({ eventId: e.id, type: 'foto-visible', photoId: foto.id });
+        // Estado actual (visible) distinto del que tenía la foto al ocultarse: el mensaje de `foto-oculta` no debe verlo.
+
+        const part = await loadReplay(e.id, since, 'participante');
+        expect(part.reset).toBe(false);
+        if (part.reset) return;
+        expect(part.messages[0]).toMatchObject({ event: 'foto-oculta', data: { id: foto.id, total: 0 } });
+        expect(part.messages[1]).toMatchObject({ event: 'foto-visible', data: { total: 1 } });
+
+        const admin = await loadReplay(e.id, since, 'admin');
+        expect(admin.reset).toBe(false);
+        if (admin.reset) return;
+        expect(admin.messages[0]).toMatchObject({
+            event: 'foto-oculta',
+            data: { resumen: { total: 1, visibles: 0, ocultas: 1 } }
+        });
+        expect(admin.messages[1]).toMatchObject({
+            event: 'foto-visible',
+            data: { resumen: { total: 1, visibles: 1, ocultas: 0 } }
+        });
     });
 
     it('Last-Event-ID reenvía lo perdido en orden y sin repetir; desde hace lo mismo; sin id no reenvía', async () => {

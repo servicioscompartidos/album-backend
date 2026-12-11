@@ -107,8 +107,8 @@ export async function listPhotos(
 }
 
 /** Total, visibles y ocultas del evento (una sola consulta). */
-export async function countPhotoSummary(eventId: string): Promise<ResumenFotos> {
-    const [row] = await db
+export async function countPhotoSummary(eventId: string, executor: Tx | typeof db = db): Promise<ResumenFotos> {
+    const [row] = await executor
         .select({
             total: count(),
             visibles: sql<number>`count(*) filter (where ${photos.hiddenAt} is null)`.mapWith(Number),
@@ -169,7 +169,12 @@ export async function insertChange(
     tx: Tx,
     input: { eventId: string; type: AlbumChangeType; photoId: string }
 ): Promise<AlbumChangeRow> {
-    const [row] = await tx.insert(albumChanges).values(input).returning();
+    // Foto exacta del momento del cambio: se cuenta en la misma transacción que la escritura.
+    const resumen = await countPhotoSummary(input.eventId, tx);
+    const [row] = await tx
+        .insert(albumChanges)
+        .values({ ...input, visibleCount: resumen.visibles, hiddenCount: resumen.ocultas })
+        .returning();
     if (row === undefined) throw new Error('No se pudo registrar el cambio del álbum');
     return row;
 }

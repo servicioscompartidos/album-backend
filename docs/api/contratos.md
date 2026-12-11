@@ -2608,7 +2608,7 @@ El mismo canal que el del participante (`GET /api/album/:slug/eventos`, fase 2: 
 | `foto-eliminada` | `{ id, resumen }` | Se eliminó. |
 | `reset` | `{ ultimoCambio }` | Igual que en la fase 2: volver a cargar la lista desde cero. |
 
-Diferencias con el canal del participante: el Admin **no** recibe `total` sino `resumen` (`{ total, visibles, ocultas }` del evento **al armar el evento**, no el de cuando ocurrió el cambio original), y recibe también `foto-oculta` con la foto completa. En un reenvío, un `foto-nueva`, `foto-actualizada`, `foto-oculta` o `foto-visible` de una foto que ya no existe se omite (el `foto-eliminada` posterior la saca igual).
+Diferencias con el canal del participante: el Admin **no** recibe `total` sino `resumen` (`{ total, visibles, ocultas }` del evento **en el momento del cambio**: se guarda con el cambio en la misma transacción, así que también es exacto en un reenvío; el `total` del participante igual. Solo los cambios guardados antes de la migración `0008` lo calculan al armar el mensaje), y recibe también `foto-oculta` con la foto completa. En un reenvío, un `foto-nueva`, `foto-actualizada`, `foto-oculta` o `foto-visible` de una foto que ya no existe se omite (el `foto-eliminada` posterior la saca igual).
 
 ```
 event: foto-oculta

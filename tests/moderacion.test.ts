@@ -532,11 +532,15 @@ describe('GET /api/eventos/:eventoId/fotos/eventos (SSE del Admin)', () => {
                 ['foto-oculta', ids[2]]
             ]);
             // El `foto-nueva` de una foto que hoy está oculta llega con `oculta: true` (el Admin sí la ve).
+            // El `resumen` es el del momento de cada cambio: al subirse, las dos eran visibles; al ocultarse, una oculta.
             expect(got[0]?.data).toMatchObject({
+                foto: { id: b.id, oculta: true },
+                resumen: { total: 2, visibles: 2, ocultas: 0 }
+            });
+            expect(got[1]?.data).toMatchObject({
                 foto: { id: b.id, oculta: true },
                 resumen: { total: 2, visibles: 1, ocultas: 1 }
             });
-            expect(got[1]?.data).toMatchObject({ foto: { id: b.id, oculta: true } });
             expect(a.id).not.toBe(b.id);
 
             const reset = await future.waitFor(1);
