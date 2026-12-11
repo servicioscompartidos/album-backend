@@ -36,9 +36,9 @@ Depende de la feature 2 (la lista del evento decide quién ve y sube). Decisione
 |---|---|---|---|
 | 1. Subida de fotos | `/evento/$slug/subir`: el navegador achica cada foto y la sube en su propio request, con progreso, reintentos solos y un ID por archivo (sin duplicados). El servidor la vuelve a codificar sin metadatos y genera la miniatura. Descripción opcional (la edita quien subió la foto), hasta `MAX_PHOTOS_PER_UPLOAD` por vez, la cola sigue al navegar. Tabla `photos`. | `feature-3-fase-1-subida*.md` | ✅ 2026-12-10 |
 | 2. Álbum en tiempo real | `/evento/$slug/album` con infinite scroll (cursor), SSE con "En vivo", píldora de fotos nuevas y reconexión con `Last-Event-ID`. Detalle `/f/$photoId` que se desliza a la anterior y la siguiente, con "Subida por …", su QR, la descarga y la edición de la descripción por su autor. Registro de cambios para reconectar; el SSE se lee con `fetch` (lleva el `X-Device-Token`). Prueba de 50 fotos. | `feature-3-fase-2-album*.md` | ✅ 2026-12-10 |
-| 3. Moderación y ZIP | `/admin/eventos/$id/fotos`: ocultar, volver a mostrar y eliminar fotos (se reflejan al instante en todos los teléfonos). Canal en vivo del Admin. Descarga del álbum en ZIP (solo visibles, con `fotos.csv`). | `feature-3-fase-3-moderacion*.md` | 🔨 en `dev` 2026-12-10 |
+| 3. Moderación y ZIP | `/admin/eventos/$id/fotos`: ocultar, volver a mostrar y eliminar fotos (se reflejan al instante en todos los teléfonos). Canal en vivo del Admin. Descarga del álbum en ZIP (solo visibles, con `fotos.csv`). | `feature-3-fase-3-moderacion*.md` | ✅ 2026-12-11 |
 | 4. Presentación | Slideshow de las fotos visibles que se actualiza en vivo. La abre el Admin desde el panel (sin registrar la computadora) y los participantes desde el álbum. | — | ⏳ |
-| 5. Publicación con HTTPS | La app detrás del proxy de TI: `X-Forwarded-Proto`, cookies `Secure`, `PUBLIC_BASE_URL` con el dominio, SSE sin cortes ni buffer a través de nginx y del proxy. Se puede adelantar cuando TI tenga el dominio. | — | ⏳ |
+| 5. Publicación con HTTPS | La app detrás del proxy de TI: `X-Forwarded-Proto`, cookies `Secure`, `PUBLIC_BASE_URL` con el dominio, SSE sin cortes ni buffer a través de nginx y del proxy. Apagado ordenado del backend (cerrar los streams SSE y los ZIP en curso). Se puede adelantar cuando TI tenga el dominio. | — | ⏳ |
 
 ## Feature 4: Rifas por evento 💡
 
