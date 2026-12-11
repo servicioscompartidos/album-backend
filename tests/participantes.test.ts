@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { closeDb, db } from '../src/db/client.js';
 import { requireParticipant } from '../src/modules/core/index.js';
-import { REGISTRO_MAX_ATTEMPTS } from '../src/modules/core/participant-routes.js';
+import { env } from '../src/config/env.js';
 import { contacts, deviceSessions } from '../src/modules/core/schema.js';
 import {
     identidadSchema,
@@ -245,10 +245,10 @@ describe('POST /api/participantes/registro', () => {
         });
     });
 
-    it(`el registro ${REGISTRO_MAX_ATTEMPTS + 1}.º del minuto responde 429 (cuentan todos los intentos)`, async () => {
+    it(`el registro ${env.REGISTRO_MAX_POR_MINUTO + 1}.º del minuto responde 429 (cuentan todos los intentos)`, async () => {
         const app = newApp();
         // Mitad exitosos, mitad fallidos: todos cuentan.
-        for (let i = 0; i < REGISTRO_MAX_ATTEMPTS; i += 1) {
+        for (let i = 0; i < env.REGISTRO_MAX_POR_MINUTO; i += 1) {
             const body = i % 2 === 0 ? { name: 'Límite', identidad: newDigits() } : { name: 'L', identidad: 'x' };
             const res = await registrar(app, body);
             expect(res.status).toBe(i % 2 === 0 ? 201 : 400);

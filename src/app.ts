@@ -3,7 +3,7 @@ import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
-import { createCoreRouter, type ImportManagerOptions } from './modules/core/index.js';
+import { createCoreRouter, type CoreRouterOptions, type ImportManagerOptions } from './modules/core/index.js';
 import { isImportRequest } from './modules/core/event-participant-routes.js';
 import { createPhotosRouter } from './modules/photos/index.js';
 import { rafflesRouter } from './modules/raffles/index.js';
@@ -17,13 +17,17 @@ export type CreateAppOptions = {
     extraRouters?: Router[];
     /** Ajustes de la importación de participantes (tamaño de lote, retención): solo para pruebas. */
     importOptions?: ImportManagerOptions;
+    /** Pisa `TRUST_PROXY` (solo para pruebas de proxy). */
+    trustProxy?: boolean | number | string;
+    /** Pisa los límites por IP (solo para pruebas). */
+    limits?: CoreRouterOptions['limits'];
 };
 
 /** Arma la app de Express sin llamar a `listen` (así se puede testear con supertest). */
 export function createApp(options: CreateAppOptions = {}): Express {
     const app = express();
 
-    app.set('trust proxy', env.TRUST_PROXY);
+    app.set('trust proxy', options.trustProxy ?? env.TRUST_PROXY);
 
     app.use(requestId);
     app.use(httpLogger);
@@ -42,7 +46,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
     app.use(cookieParser());
 
     const api = express.Router();
-    api.use(createCoreRouter({ import: options.importOptions }));
+    api.use(createCoreRouter({ import: options.importOptions, limits: options.limits }));
     api.use(createPhotosRouter());
     api.use(rafflesRouter);
     for (const router of options.extraRouters ?? []) {

@@ -12,7 +12,13 @@ import { getHealth, getLiveness } from './service.js';
  * Router del módulo Core: health, autenticación del Admin, registro del participante, eventos y sus participantes.
  * Una instancia nueva por app (el login y el registro tienen su propio contador).
  */
-export function createCoreRouter(options: { import?: ImportManagerOptions } = {}): Router {
+export type CoreRouterOptions = {
+    import?: ImportManagerOptions;
+    /** Límites por IP: solo para pruebas (en producción valen `REGISTRO_MAX_POR_MINUTO` y 5 logins fallidos). */
+    limits?: { registroMax?: number; loginMaxFailed?: number };
+};
+
+export function createCoreRouter(options: CoreRouterOptions = {}): Router {
     const coreRouter = Router();
 
     /** GET /api/health/live — liveness puro (contrato: docs/api/contratos.md#fase-1-health). */
@@ -59,10 +65,10 @@ export function createCoreRouter(options: { import?: ImportManagerOptions } = {}
     });
 
     /** /api/auth/* — login, logout y me (contrato: docs/api/contratos.md#fase-3-autenticación). */
-    coreRouter.use(createAuthRouter());
+    coreRouter.use(createAuthRouter({ loginMaxFailed: options.limits?.loginMaxFailed }));
 
     /** /api/participantes/* — registro y me (contrato: docs/api/contratos.md#fase-4-registro-del-invitado). */
-    coreRouter.use(createParticipantRouter());
+    coreRouter.use(createParticipantRouter({ registroMax: options.limits?.registroMax }));
 
     /** /api/eventos/:eventoId/participantes/* y /api/participantes/importaciones/* — la lista de cada evento (contrato: docs/api/contratos.md#feature-2-fase-2-participantes-del-evento). */
     coreRouter.use(createEventParticipantRouter(options.import));

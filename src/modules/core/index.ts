@@ -2,7 +2,7 @@
  * Módulo Core: healthcheck, Admin y autenticación, personas, eventos y sus participantes, y registro del participante (y en las fases siguientes: QR y tiempo real).
  * Es la única puerta de entrada al módulo para el resto de la app y para los otros módulos.
  */
-export { createCoreRouter } from './routes.js';
+export { createCoreRouter, type CoreRouterOptions } from './routes.js';
 export { isAdminRequest, requireAdmin } from './require-admin.js';
 export { participantNotFound, requireParticipant } from './require-participant.js';
 export {

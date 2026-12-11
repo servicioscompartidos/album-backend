@@ -3,6 +3,7 @@ import { env } from './config/env.js';
 import { closeDb } from './db/client.js';
 import { ensureInitialAdmin } from './modules/core/index.js';
 import { startAlbumRetention } from './modules/photos/index.js';
+import { gracefulShutdown } from './shared/http/shutdown.js';
 import { logger } from './shared/logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -32,7 +33,10 @@ const server = app.listen(env.PORT, (error?: Error) => {
 
 let shuttingDown = false;
 
-/** Apagado ordenado: deja de aceptar conexiones, espera las que están en curso y cierra el pool de PostgreSQL. */
+/**
+ * Apagado ordenado (`gracefulShutdown`): deja de aceptar conexiones, cierra los SSE y aborta los ZIP en curso, espera
+ * al servidor y cierra el pool de PostgreSQL. Cabe holgado en el `stop_grace_period` (15 s); `forceExit` es la red de seguridad.
+ */
 function shutdown(signal: NodeJS.Signals): void {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -44,18 +48,10 @@ function shutdown(signal: NodeJS.Signals): void {
     }, SHUTDOWN_TIMEOUT_MS);
     forceExit.unref();
 
-    server.close((closeError) => {
-        closeDb()
-            .then(() => {
-                logger.info('Servidor y conexiones a la base cerrados');
-                process.exit(closeError ? 1 : 0);
-            })
-            .catch((dbError: unknown) => {
-                logger.error({ err: dbError }, 'Error al cerrar el pool de PostgreSQL');
-                process.exit(1);
-            });
+    void gracefulShutdown(server, { closeResources: closeDb }).then((ok) => {
+        if (ok) logger.info('Servidor y conexiones a la base cerrados');
+        process.exit(ok ? 0 : 1);
     });
-    server.closeIdleConnections();
 }
 
 process.on('SIGTERM', shutdown);

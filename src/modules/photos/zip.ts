@@ -3,6 +3,7 @@ import { pipeline } from 'node:stream/promises';
 import { ZipArchive } from 'archiver';
 import type { Response } from 'express';
 import { conflict } from '../../shared/http/errors.js';
+import { trackLongResponse } from '../../shared/http/long-responses.js';
 import { logger } from '../../shared/logger.js';
 import { getParticipantAuthorsWithTicket, requireEvent } from '../core/index.js';
 import { listAllVisibleAscending } from './repository.js';
@@ -82,7 +83,13 @@ export async function streamZip(res: Response, plan: ZipPlan): Promise<void> {
         'Cache-Control': 'no-store',
         'X-Accel-Buffering': 'no'
     });
+    // En el apagado: aborta el `archiver` (libera los archivos abiertos) y corta la respuesta.
+    const untrack = trackLongResponse('zip', () => {
+        archive.abort();
+        res.destroy();
+    });
     res.on('close', () => {
+        untrack();
         if (!res.writableFinished) archive.abort();
     });
 

@@ -1,5 +1,6 @@
 import { Router, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { env } from '../../config/env.js';
 import { ApiError, ApiResponse } from '../../shared/http/api-response.js';
 import { send } from '../../shared/http/send.js';
 import { validate } from '../../shared/http/validate.js';
@@ -22,21 +23,20 @@ function participanteDe(req: Request): Participante {
     return req.participante;
 }
 
-/** Registros permitidos por IP dentro de la ventana (cuentan todos los intentos). */
-export const REGISTRO_MAX_ATTEMPTS = 20;
+/** Ventana del límite de registros por IP (cuentan todos los intentos). El máximo es `env.REGISTRO_MAX_POR_MINUTO`. */
 export const REGISTRO_WINDOW_MS = 60_000;
 
 /**
  * Rutas del participante (contrato: docs/api/contratos.md#fase-4-registro-del-invitado).
  * Es una fábrica para que cada app tenga su propio contador de registros (en memoria).
  */
-export function createParticipantRouter(): Router {
+export function createParticipantRouter(options: { registroMax?: number } = {}): Router {
     const router = Router();
 
-    /** 20 registros por minuto por IP (`req.ip`, respeta `trust proxy`). Cuentan los exitosos y los fallidos. */
+    /** `REGISTRO_MAX_POR_MINUTO` registros por minuto por IP (`req.ip`, respeta `trust proxy`). Cuentan los exitosos y los fallidos. */
     const registroLimiter = rateLimit({
         windowMs: REGISTRO_WINDOW_MS,
-        limit: REGISTRO_MAX_ATTEMPTS,
+        limit: options.registroMax ?? env.REGISTRO_MAX_POR_MINUTO,
         standardHeaders: 'draft-7',
         legacyHeaders: false,
         handler: (_req, _res, next) => {

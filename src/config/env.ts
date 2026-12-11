@@ -63,7 +63,10 @@ export const envSchema = z.object({
         .string({ message: 'Es obligatoria' })
         .min(8, { message: 'Tiene que tener al menos 8 caracteres' }),
 
-    MAX_PHOTOS_PER_UPLOAD: z.coerce.number().int().min(1).default(4)
+    MAX_PHOTOS_PER_UPLOAD: z.coerce.number().int().min(1).default(4),
+
+    /** Registros por minuto por IP: en el evento muchos teléfonos salen por la misma IP pública (NAT del wifi). */
+    REGISTRO_MAX_POR_MINUTO: z.coerce.number().int().min(1).max(10_000).default(20)
 });
 
 export type Env = z.infer<typeof envSchema>;

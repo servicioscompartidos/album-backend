@@ -154,12 +154,13 @@ En **cada repo**:
 | `POSTGRES_PASSWORD` | Sí | clave fuerte |
 | `POSTGRES_DB` | Sí | `album_prod` |
 | `SESSION_SECRET` | Sí (mínimo 32 caracteres) | generado |
-| `PUBLIC_BASE_URL` | Sí | `http://<host>:10076` (o el dominio) |
+| `PUBLIC_BASE_URL` | Sí | `https://momentos-que-nos-unen.uno-ca.com` (antes del dominio, `http://<host>:10076`) |
 | `CORS_ORIGINS` | Sí | igual que `PUBLIC_BASE_URL` |
 | `ADMIN_INITIAL_USERNAME` | Sí (mínimo 3) | el que se defina |
 | `ADMIN_INITIAL_PASSWORD` | Sí (mínimo 8) | clave fuerte |
 | `LOG_LEVEL` | No (`info`) | `info` |
 | `MAX_PHOTOS_PER_UPLOAD` | No (`4`) | `4` |
+| `REGISTRO_MAX_POR_MINUTO` | No (`20`) | `300` antes de un evento (muchos teléfonos salen por la misma IP pública) |
 | `SEED` | No (`false`) | `false`, siempre |
 
 - `PUBLIC_BASE_URL` es la URL a la que apuntan los QR: la del **frontend**.
@@ -174,6 +175,19 @@ En **cada repo**:
 | `APP_ENV` | Sí (el contenedor no arranca con otro valor) | `prod` |
 | `FRONTEND_HOST_PORT` | Sí | `10076` |
 | `BACKEND_UPSTREAM` | No (`http://backend:3000`) | sin cargar |
+| `TRUSTED_PROXY_CIDR` | No (`127.0.0.1/32`: ningún proxy de confianza) | la IP del proxy de TI, por ejemplo `10.20.30.40/32` |
+
+## Publicación con el dominio (HTTPS de TI)
+
+La cadena es **teléfono → proxy de TI (HTTPS) → nginx del frontend (`:10076`) → backend**. El nginx confía en `X-Forwarded-For` y `X-Forwarded-Proto` **solo** si la conexión llega desde `TRUSTED_PROXY_CIDR`; le pasa al backend la IP real del teléfono y `https` (el backend sigue con `TRUST_PROXY: 1`). Con eso la cookie del Admin sale `Secure`, hay HSTS y los límites cuentan por teléfono.
+
+1. **TI:** el dominio `momentos-que-nos-unen.uno-ca.com` con certificado, reenviando a `http://<host>:10076` con `X-Forwarded-For` y `X-Forwarded-Proto`. Que no haga buffering de las respuestas `text/event-stream` (SSE), que tolere conexiones abiertas de 1 hora (hay un `: ping` cada 15 s), que acepte subidas de hasta 25 MB y que el dominio funcione **también desde la red interna** (DNS interno o hairpin NAT).
+2. **Backend (Portainer):** `PUBLIC_BASE_URL` y `CORS_ORIGINS` con `https://momentos-que-nos-unen.uno-ca.com`, y `REGISTRO_MAX_POR_MINUTO=300` antes de un evento. **Update the stack.**
+3. **IP del proxy de TI:** entrá una vez por el dominio y buscá en los logs del contenedor del frontend la línea con `conn=<ip> real=<ip> proto=…`: `conn` es la IP del proxy. Cargala en `TRUSTED_PROXY_CIDR` del stack del frontend (`<ip>/32`) y **Update the stack**.
+4. **Comprobar:** en los logs, `real=` ya muestra la IP de cada teléfono y `proto=https`; el login del Admin funciona y su cookie es `Secure` (herramientas del navegador); `/estado` dice la base "ok".
+5. **Volver a descargar los QR** de cada evento: los anteriores apuntan a la dirección vieja.
+
+La presentación pide que la pantalla no se apague (`wakeLock`), lo que solo funciona con HTTPS: por `http://<host>:10076` hay que desactivar la suspensión de la computadora que proyecta.
 
 ## Operación diaria
 

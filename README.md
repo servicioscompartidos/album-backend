@@ -67,6 +67,7 @@ Copiá `.env.example` a `.env`: cada variable está comentada. Se validan con zo
 | `SESSION_SECRET`                                    | Secreto que firma la cookie de sesión del Admin, mínimo 32 caracteres. Cambiarlo cierra todas las sesiones. **Obligatoria.** |
 | `ADMIN_INITIAL_USERNAME` / `ADMIN_INITIAL_PASSWORD` | Admin inicial (mínimo 3 y 8 caracteres). Se crea al arrancar **solo si no hay ningún admin** (ver abajo). **Obligatorias.**  |
 | `MAX_PHOTOS_PER_UPLOAD`                             | Máximo de fotos por subida (entero, por defecto 4).                                                                          |
+| `REGISTRO_MAX_POR_MINUTO`                           | Registros por minuto por IP (entero de 1 a 10000, por defecto 20). Ver "Detrás de un proxy con HTTPS".                       |
 
 Las pruebas usan `.env.test` (valores de prueba, sin secretos reales), que apunta a la base `album_test`.
 
@@ -120,6 +121,19 @@ Las migraciones **no** se aplican solas al arrancar el servidor: se corren con `
 | `pnpm test`                                     | Pruebas con vitest + supertest contra la base de pruebas (necesita `docker compose up -d`).   |
 | `pnpm db:generate` / `db:migrate` / `db:studio` | Ver "Migraciones".                                                                            |
 | `pnpm seed`                                     | Datos de prueba (por ahora no hay). En el deploy lo corre el `migrator` solo con `SEED=true`. |
+
+## Detrás de un proxy con HTTPS
+
+En producción la app se publica en `https://momentos-que-nos-unen.uno-ca.com`. La cadena es:
+
+```
+teléfono --HTTPS--> proxy de TI --> nginx del frontend (:10076) --> backend (:3000)
+```
+
+- El **proxy de TI** termina el HTTPS. El nginx del frontend acepta `X-Forwarded-For` y `X-Forwarded-Proto` **solo del proxy de TI** y se los pasa al backend con un único valor: la IP real del teléfono y `https`.
+- **`TRUST_PROXY=1`** (fijo en `compose.deploy.yaml`): el backend confía en **un salto**, el nginx. Con eso `req.ip` es la IP del teléfono (la usan los límites de login y de registro) y `req.secure` es `true`, así que la cookie del Admin sale con `Secure`. No lo subas a `true`: cualquiera podría falsear su IP con un `X-Forwarded-For` propio.
+- **`REGISTRO_MAX_POR_MINUTO`** (por defecto 20): registros por minuto **por IP**. En el evento muchos teléfonos salen por la misma IP pública (wifi de la empresa con NAT) y compartirían el cupo: subilo en Portainer (por ejemplo 300) antes del evento. El límite de logins fallidos del Admin (5 por minuto) no cambia.
+- **Apagado ordenado:** con `SIGTERM` el backend deja de aceptar conexiones, cierra los streams SSE (el cliente reconecta solo con `Last-Event-ID` al contenedor nuevo), aborta los ZIP en curso, cierra el pool de PostgreSQL y sale. Cabe holgado en el `stop_grace_period` de 15 s; a los 10 s se fuerza la salida.
 
 ## Despliegue
 

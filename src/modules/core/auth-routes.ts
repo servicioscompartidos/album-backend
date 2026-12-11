@@ -16,13 +16,13 @@ export const LOGIN_WINDOW_MS = 60_000;
  * Rutas de autenticación del Admin (contrato: docs/api/contratos.md#fase-3-autenticación).
  * Es una fábrica para que cada app tenga su propio contador de intentos (en memoria).
  */
-export function createAuthRouter(): Router {
+export function createAuthRouter(options: { loginMaxFailed?: number } = {}): Router {
     const router = Router();
 
     /** 5 intentos fallidos por minuto por IP (`req.ip`, respeta `trust proxy`). Un login correcto no cuenta. */
     const loginLimiter = rateLimit({
         windowMs: LOGIN_WINDOW_MS,
-        limit: LOGIN_MAX_FAILED_ATTEMPTS,
+        limit: options.loginMaxFailed ?? LOGIN_MAX_FAILED_ATTEMPTS,
         skipSuccessfulRequests: true,
         standardHeaders: 'draft-7',
         legacyHeaders: false,

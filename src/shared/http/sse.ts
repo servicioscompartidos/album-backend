@@ -1,4 +1,5 @@
 import type { Response } from 'express';
+import { trackLongResponse } from './long-responses.js';
 
 /** Cada cuánto se manda un comentario `: ping` para que los proxies no cierren el stream inactivo. */
 export const SSE_PING_INTERVAL_MS = 15_000;
@@ -47,6 +48,7 @@ export function openSse(res: Response, options: OpenSseOptions = {}): SseStream 
         closed = true;
         clearInterval(ping);
         res.off('close', cleanup);
+        untrack();
         options.onClose?.();
     };
 
@@ -56,6 +58,11 @@ export function openSse(res: Response, options: OpenSseOptions = {}): SseStream 
     ping.unref();
 
     res.on('close', cleanup);
+    // En el apagado se cierra con `end()` (el cliente reconecta solo); el `close` de la respuesta limpia lo demás.
+    const untrack = trackLongResponse('sse', () => {
+        cleanup();
+        res.end();
+    });
 
     return {
         send(event, data, id) {
